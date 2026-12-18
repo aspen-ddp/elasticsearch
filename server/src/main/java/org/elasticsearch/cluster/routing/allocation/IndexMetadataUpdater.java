@@ -25,6 +25,7 @@ import org.elasticsearch.cluster.routing.ShardRouting;
 import org.elasticsearch.cluster.routing.UnassignedInfo;
 import org.elasticsearch.common.util.Maps;
 import org.elasticsearch.common.util.set.Sets;
+import org.elasticsearch.gateway.GatewayAllocator;
 import org.elasticsearch.index.Index;
 import org.elasticsearch.index.shard.ShardId;
 
@@ -216,7 +217,7 @@ public class IndexMetadataUpdater implements RoutingChangesObserver {
                     );
                 } else {
                     assert recoverySource instanceof RecoverySource.SnapshotRecoverySource
-                        || isStatelessIndexRecovery(oldIndexMetadata, recoverySource) : recoverySource;
+                        || isNonGatewayAllocatorRecovery(oldIndexMetadata, recoverySource) : recoverySource;
                     allocationId = updates.initializedPrimary.allocationId().getId();
                 }
                 // forcing a stale primary resets the in-sync allocations to the singleton set with the stale id
@@ -278,9 +279,16 @@ public class IndexMetadataUpdater implements RoutingChangesObserver {
         return updatedIndexMetadata;
     }
 
-    private static boolean isStatelessIndexRecovery(IndexMetadata indexMetadata, RecoverySource recoverySource) {
-        var allocator = indexMetadata.getSettings().get(ExistingShardsAllocator.EXISTING_SHARDS_ALLOCATOR_SETTING.getKey());
-        return Objects.equals(allocator, "stateless") && recoverySource instanceof RecoverySource.ExistingStoreRecoverySource;
+    /**
+     * Whether a primary initialized from an existing store, with an allocation id outside the in-sync set, was placed by an
+     * existing-shards allocator other than the gateway allocator. Only the gateway allocator promises to start a primary on an
+     * in-sync copy; an allocator for stores shared between nodes (as the stateless one) may start one on any node, with a
+     * fresh allocation id, from the one shared copy.
+     */
+    private static boolean isNonGatewayAllocatorRecovery(IndexMetadata indexMetadata, RecoverySource recoverySource) {
+        var allocator = ExistingShardsAllocator.EXISTING_SHARDS_ALLOCATOR_SETTING.get(indexMetadata.getSettings());
+        return Objects.equals(allocator, GatewayAllocator.ALLOCATOR_NAME) == false
+            && recoverySource instanceof RecoverySource.ExistingStoreRecoverySource;
     }
 
     /**

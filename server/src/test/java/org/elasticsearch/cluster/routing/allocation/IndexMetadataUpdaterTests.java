@@ -30,11 +30,15 @@ import org.elasticsearch.cluster.routing.ShardRouting;
 import org.elasticsearch.cluster.routing.ShardRoutingState;
 import org.elasticsearch.cluster.routing.TestShardRouting;
 import org.elasticsearch.cluster.routing.UnassignedInfo;
+import org.elasticsearch.gateway.GatewayAllocator;
 import org.elasticsearch.index.IndexVersion;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.test.ESTestCase;
 
+import java.util.Set;
+
 import static org.hamcrest.Matchers.containsInAnyOrder;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
@@ -200,6 +204,61 @@ public class IndexMetadataUpdaterTests extends ESTestCase {
             .index("test");
 
         assertThat(updated.primaryTerm(1), greaterThanOrEqualTo(updated.primaryTerm(0)));
+    }
+
+    /**
+     * An existing-shards allocator other than the gateway allocator, such as one for stores shared between nodes, may start a
+     * primary on any node with a fresh allocation id and an existing-store recovery: it becomes the only in-sync copy.
+     */
+    public void testExistingStorePrimaryWithFreshAllocationIdAcceptedForNonGatewayAllocator() {
+        final IndexMetadata updated = initializeExistingStorePrimaryWithFreshAllocationId("test_shared");
+        final String newAllocationId = updated.inSyncAllocationIds(0).iterator().next();
+        assertThat(updated.inSyncAllocationIds(0), hasSize(1));
+        assertThat(newAllocationId, not(equalTo("in-sync")));
+    }
+
+    /**
+     * The gateway allocator only starts an existing-store primary on an in-sync copy, so a fresh allocation id there is a bug.
+     */
+    public void testExistingStorePrimaryWithFreshAllocationIdStillAssertsForGatewayAllocator() {
+        expectThrows(AssertionError.class, () -> initializeExistingStorePrimaryWithFreshAllocationId(GatewayAllocator.ALLOCATOR_NAME));
+    }
+
+    private static IndexMetadata initializeExistingStorePrimaryWithFreshAllocationId(String allocator) {
+        final IndexMetadataUpdater updater = new IndexMetadataUpdater();
+        final DiscoveryNode node = DiscoveryNodeUtils.create("n1");
+        final IndexMetadata indexMetadata = IndexMetadata.builder("test")
+            .settings(
+                indexSettings(IndexVersion.current(), 1, 0).put(IndexMetadata.SETTING_INDEX_UUID, randomUUID())
+                    .put(ExistingShardsAllocator.EXISTING_SHARDS_ALLOCATOR_SETTING.getKey(), allocator)
+            )
+            .putInSyncAllocationIds(0, Set.of("in-sync"))
+            .primaryTerm(0, 1)
+            .build();
+        final ShardId shardId = new ShardId(indexMetadata.getIndex(), 0);
+        final ShardRouting unassigned = ShardRouting.newUnassigned(
+            shardId,
+            true,
+            RecoverySource.ExistingStoreRecoverySource.INSTANCE,
+            new UnassignedInfo(UnassignedInfo.Reason.NODE_LEFT, "test"),
+            ShardRouting.Role.DEFAULT,
+            RecoveryPriority.UNASSIGNED_EXPECTED
+        );
+        final ShardRouting initializing = unassigned.initialize(node.getId(), null, ShardRouting.UNAVAILABLE_EXPECTED_SHARD_SIZE);
+        final ClusterState clusterState = ClusterState.builder(ClusterName.DEFAULT)
+            .nodes(DiscoveryNodes.builder().add(node))
+            .metadata(Metadata.builder().put(indexMetadata, false))
+            .routingTable(
+                RoutingTable.builder()
+                    .add(
+                        IndexRoutingTable.builder(indexMetadata.getIndex())
+                            .addIndexShard(IndexShardRoutingTable.builder(shardId).addShard(initializing))
+                    )
+                    .build()
+            )
+            .build();
+        updater.shardInitialized(unassigned, initializing);
+        return updater.applyChanges(clusterState.metadata(), clusterState.globalRoutingTable()).getProject().index("test");
     }
 
     private static String startShard(
