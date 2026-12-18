@@ -28,6 +28,7 @@ import org.elasticsearch.cluster.metadata.IndexNameExpressionResolver.ResolvedEx
 import org.elasticsearch.cluster.metadata.Metadata;
 import org.elasticsearch.cluster.metadata.ProjectId;
 import org.elasticsearch.cluster.metadata.ProjectMetadata;
+import org.elasticsearch.cluster.node.DiscoveryNode;
 import org.elasticsearch.cluster.service.ClusterService;
 import org.elasticsearch.common.Strings;
 import org.elasticsearch.common.UUIDs;
@@ -83,6 +84,7 @@ import org.elasticsearch.index.shard.ShardPath;
 import org.elasticsearch.index.similarity.NonNegativeScoresSimilarity;
 import org.elasticsearch.index.translog.LocalTranslogProvider;
 import org.elasticsearch.index.translog.RecordingTranslogProvider;
+import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.IndicesService.ShardDeletionCheckResult;
 import org.elasticsearch.indices.cluster.IndexRemovalReason;
@@ -93,6 +95,7 @@ import org.elasticsearch.plugins.EnginePlugin;
 import org.elasticsearch.plugins.MapperPlugin;
 import org.elasticsearch.plugins.Plugin;
 import org.elasticsearch.search.internal.AliasFilter;
+import org.elasticsearch.snapshots.SearchableSnapshotsSettings;
 import org.elasticsearch.test.ESSingleNodeTestCase;
 import org.elasticsearch.test.IndexSettingsModule;
 import org.elasticsearch.test.InternalSettingsPlugin;
@@ -941,6 +944,41 @@ public class IndicesServiceTests extends ESSingleNodeTestCase {
         final String pattern =
             ".*multiple translog providers provided for \\[foobar/.*\\]: \\[.*FooTranslogProvider\\],\\[.*BarTranslogProvider\\].*";
         assertThat(e, hasToString(matchesRegex(pattern)));
+    }
+
+    /**
+     * A stateless node keeps the translog in the object store itself, so a plugin's translog provider has nothing to replace there:
+     * an index on such a node may not take one, and without one it resolves as before.
+     */
+    public void testTranslogProviderRefusedOnStatelessNode() {
+        final Settings statelessNode = Settings.builder().put(DiscoveryNode.STATELESS_ENABLED_SETTING_NAME, true).build();
+        final IndexSettings indexSettings = IndexSettingsModule.newIndexSettings("index", Settings.EMPTY);
+        final IllegalArgumentException e = expectThrows(
+            IllegalArgumentException.class,
+            () -> IndicesService.validateTranslogProvider(statelessNode, indexSettings, new FooEnginePlugin.FooTranslogProvider())
+        );
+        assertThat(e.getMessage(), containsString("stateless"));
+        IndicesService.validateTranslogProvider(statelessNode, indexSettings, LocalTranslogProvider.INSTANCE);
+    }
+
+    /**
+     * An index whose shards have no translog (a searchable snapshot) never writes one, so a plugin's translog provider is refused for
+     * it, and without one it resolves as before.
+     */
+    public void testTranslogProviderRefusedWithoutTranslog() {
+        final IndexSettings indexSettings = IndexSettingsModule.newIndexSettings(
+            "index",
+            Settings.builder()
+                .put(IndexModule.INDEX_STORE_TYPE_SETTING.getKey(), SearchableSnapshotsSettings.SEARCHABLE_SNAPSHOT_STORE_TYPE)
+                .build()
+        );
+        assertFalse(TranslogConfig.hasTranslog(indexSettings));
+        final IllegalArgumentException e = expectThrows(
+            IllegalArgumentException.class,
+            () -> IndicesService.validateTranslogProvider(Settings.EMPTY, indexSettings, new FooEnginePlugin.FooTranslogProvider())
+        );
+        assertThat(e.getMessage(), containsString("translog"));
+        IndicesService.validateTranslogProvider(Settings.EMPTY, indexSettings, LocalTranslogProvider.INSTANCE);
     }
 
     public void testBuildAliasFilter() {

@@ -150,6 +150,14 @@ public final class TranslogConfig {
      * translog, the shard is not writeable.
      */
     public boolean hasTranslog() {
+        return hasTranslog(indexSettings);
+    }
+
+    /**
+     * Whether shards of an index with these settings have a translog; see {@link #hasTranslog()}. Exposed so the choice of translog
+     * provider can be checked before any shard exists.
+     */
+    public static boolean hasTranslog(IndexSettings indexSettings) {
         var compatibilityVersion = indexSettings.getIndexMetadata().getCompatibilityVersion();
         if (compatibilityVersion.before(IndexVersions.MINIMUM_COMPATIBLE) || indexSettings.getIndexMetadata().isSearchableSnapshot()) {
             return false;

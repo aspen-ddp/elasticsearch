@@ -150,6 +150,7 @@ import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreMetrics;
 import org.elasticsearch.index.translog.LocalTranslogProvider;
+import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.index.translog.TranslogStats;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
@@ -992,6 +993,7 @@ public class IndicesService extends AbstractLifecycleComponent
         if (providers.isEmpty()) {
             return LocalTranslogProvider.INSTANCE;
         } else if (providers.size() == 1) {
+            validateTranslogProvider(settings, idxSettings, providers.get(0));
             return providers.get(0);
         } else {
             final String message = String.format(
@@ -1001,6 +1003,33 @@ public class IndicesService extends AbstractLifecycleComponent
                 providers.stream().map(t -> "[" + t.getClass().getName() + "]").collect(Collectors.joining(","))
             );
             throw new IllegalStateException(message);
+        }
+    }
+
+    /**
+     * Refuses a plugin's translog provider where a translog kept elsewhere is undefined: on a stateless node, which keeps the
+     * translog in the object store itself, and for an index whose shards have no translog.
+     */
+    static void validateTranslogProvider(Settings nodeSettings, IndexSettings idxSettings, TranslogProvider provider) {
+        if (provider == LocalTranslogProvider.INSTANCE) {
+            return;
+        }
+        if (DiscoveryNode.isStateless(nodeSettings)) {
+            throw new IllegalArgumentException(
+                "translog provider ["
+                    + provider.getClass().getName()
+                    + "] cannot be used on a stateless node, for "
+                    + idxSettings.getIndex()
+            );
+        }
+        if (TranslogConfig.hasTranslog(idxSettings) == false) {
+            throw new IllegalArgumentException(
+                "translog provider ["
+                    + provider.getClass().getName()
+                    + "] cannot be used for "
+                    + idxSettings.getIndex()
+                    + ", whose shards have no translog"
+            );
         }
     }
 
