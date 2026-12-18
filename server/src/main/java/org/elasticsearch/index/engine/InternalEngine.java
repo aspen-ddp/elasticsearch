@@ -108,8 +108,8 @@ import org.elasticsearch.index.shard.ShardLongFieldRange;
 import org.elasticsearch.index.shard.ShardSplittingQuery;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.translog.EngineTranslog;
+import org.elasticsearch.index.translog.ShardTranslogContext;
 import org.elasticsearch.index.translog.Translog;
-import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogCorruptedException;
 import org.elasticsearch.index.translog.TranslogDeletionPolicy;
 import org.elasticsearch.index.translog.TranslogStats;
@@ -296,7 +296,13 @@ public class InternalEngine extends Engine {
             scheduler = mergeScheduler.getMergeScheduler();
             throttle = new IndexThrottle(pauseIndexingOnThrottle);
             try {
-                store.trimUnsafeCommits(config().getTranslogConfig().getTranslogPath());
+                final ShardTranslogContext translogContext = new ShardTranslogContext(
+                    shardId,
+                    engineConfig.getIndexSettings(),
+                    engineConfig.getTranslogConfig(),
+                    store
+                );
+                store.trimUnsafeCommits(uuid -> engineConfig.getTranslogProvider().readGlobalCheckpoint(translogContext, uuid));
                 translog = openTranslog(
                     engineConfig,
                     translogDeletionPolicy,
@@ -723,19 +729,18 @@ public class InternalEngine extends Engine {
         Consumer<LongsRef> persistedSequenceNumbersConsumer
     ) throws IOException {
 
-        final TranslogConfig translogConfig = engineConfig.getTranslogConfig();
         final Map<String, String> userData = store.readLastCommittedSegmentsInfo().getUserData();
         final String translogUUID = Objects.requireNonNull(userData.get(Translog.TRANSLOG_UUID_KEY));
         // We expect that this shard already exists, so it must already have an existing translog else something is badly wrong!
-        return new Translog(
-            translogConfig,
-            translogUUID,
-            translogDeletionPolicy,
-            globalCheckpointSupplier,
-            engineConfig.getPrimaryTermSupplier(),
-            persistedSequenceNumbersConsumer,
-            TranslogOperationAsserter.withEngineConfig(engineConfig)
-        );
+        return engineConfig.getTranslogProvider()
+            .openTranslog(
+                engineConfig,
+                translogUUID,
+                translogDeletionPolicy,
+                globalCheckpointSupplier,
+                engineConfig.getPrimaryTermSupplier(),
+                persistedSequenceNumbersConsumer
+            );
     }
 
     // Package private for testing purposes only

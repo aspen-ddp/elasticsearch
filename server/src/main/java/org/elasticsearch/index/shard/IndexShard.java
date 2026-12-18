@@ -149,6 +149,7 @@ import org.elasticsearch.index.store.StoreFileMetadata;
 import org.elasticsearch.index.store.StoreStats;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogConfig;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.index.translog.TranslogStats;
 import org.elasticsearch.index.warmer.ShardIndexWarmerService;
 import org.elasticsearch.index.warmer.WarmerStats;
@@ -281,6 +282,7 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
     // reference to the current engine
     private final AtomicReference<Engine> currentEngine = new AtomicReference<>(); // must be accessed holding engineResetLock
     final EngineFactory engineFactory;
+    private final TranslogProvider translogProvider;
 
     private final IndexingOperationListener indexingOperationListeners;
     private final GlobalCheckpointSyncer globalCheckpointSyncer;
@@ -379,6 +381,7 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
         final MapperService mapperService,
         final SimilarityService similarityService,
         final EngineFactory engineFactory,
+        final TranslogProvider translogProvider,
         final IndexEventListener indexEventListener,
         final CheckedFunction<DirectoryReader, DirectoryReader, IOException> indexReaderWrapper,
         final ThreadPool threadPool,
@@ -421,6 +424,7 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
         this.similarityService = similarityService;
         Objects.requireNonNull(store, "Store must be provided to the index shard");
         this.engineFactory = Objects.requireNonNull(engineFactory);
+        this.translogProvider = Objects.requireNonNull(translogProvider);
         this.snapshotCommitSupplier = Objects.requireNonNull(snapshotCommitSupplier);
         this.store = store;
         this.indexSortSupplier = indexSortSupplier;
@@ -4290,6 +4294,7 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
             .queryCache(indexCache != null ? indexCache.query() : null)
             .queryCachingPolicy(cachingPolicy)
             .translogConfig(translogConfig)
+            .translogProvider(translogProvider)
             .flushMergesAfter(IndexingMemoryController.SHARD_INACTIVE_TIME_SETTING.get(indexSettings.getSettings()))
             .externalRefreshListener(List.of(refreshListeners, refreshPendingLocationListener, refreshFieldHasValueListener))
             .internalRefreshListener(List.of(new RefreshMetricUpdater(refreshMetric), new RefreshShardFieldStatsListener()))
@@ -4777,6 +4782,11 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
 
     EngineFactory getEngineFactory() {
         return engineFactory;
+    }
+
+    /** Where this shard keeps its translog. */
+    public TranslogProvider getTranslogProvider() {
+        return translogProvider;
     }
 
     // for tests

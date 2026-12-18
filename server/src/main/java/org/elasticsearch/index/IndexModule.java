@@ -62,6 +62,8 @@ import org.elasticsearch.index.similarity.SimilarityService;
 import org.elasticsearch.index.store.FsDirectoryFactory;
 import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
 import org.elasticsearch.index.store.StoreMetrics;
+import org.elasticsearch.index.translog.LocalTranslogProvider;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.IndicesQueryCache;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.indices.fielddata.cache.IndicesFieldDataCache;
@@ -180,6 +182,7 @@ public final class IndexModule {
     private final IndexSettings indexSettings;
     private final AnalysisRegistry analysisRegistry;
     private final EngineFactory engineFactory;
+    private final TranslogProvider translogProvider;
     private final SetOnce<DirectoryWrapper> indexDirectoryWrapper = new SetOnce<>();
     private final SetOnce<Function<IndexService, CheckedFunction<DirectoryReader, DirectoryReader, IOException>>> indexReaderWrapper =
         new SetOnce<>();
@@ -230,9 +233,54 @@ public final class IndexModule {
         final FlushMetrics flushMetrics,
         final PluggableDirectoryMetricsHolder<StoreMetrics> metricHolder
     ) {
+        this(
+            indexSettings,
+            analysisRegistry,
+            engineFactory,
+            LocalTranslogProvider.INSTANCE,
+            directoryFactories,
+            allowExpensiveQueries,
+            expressionResolver,
+            recoveryStateFactories,
+            loggingFieldsProvider,
+            mapperMetrics,
+            searchOperationListeners,
+            indexingStatsSettings,
+            searchStatsSettings,
+            mergeMetrics,
+            flushMetrics,
+            metricHolder
+        );
+    }
+
+    /**
+     * Construct the index module as {@link IndexModule#IndexModule(IndexSettings, AnalysisRegistry, EngineFactory, Map,
+     * BooleanSupplier, IndexNameExpressionResolver, Map, ActionLoggingFieldsProvider, MapperMetrics, List, IndexingStatsSettings,
+     * SearchStatsSettings, MergeMetrics, FlushMetrics, PluggableDirectoryMetricsHolder)} does, with the translog provider of the
+     * index's shards.
+     */
+    public IndexModule(
+        final IndexSettings indexSettings,
+        final AnalysisRegistry analysisRegistry,
+        final EngineFactory engineFactory,
+        final TranslogProvider translogProvider,
+        final Map<String, IndexStorePlugin.DirectoryFactory> directoryFactories,
+        final BooleanSupplier allowExpensiveQueries,
+        final IndexNameExpressionResolver expressionResolver,
+        final Map<String, IndexStorePlugin.RecoveryStateFactory> recoveryStateFactories,
+        final ActionLoggingFieldsProvider loggingFieldsProvider,
+        final MapperMetrics mapperMetrics,
+        final List<SearchOperationListener> searchOperationListeners,
+        final IndexingStatsSettings indexingStatsSettings,
+        final SearchStatsSettings searchStatsSettings,
+        final MergeMetrics mergeMetrics,
+        final FlushMetrics flushMetrics,
+        final PluggableDirectoryMetricsHolder<StoreMetrics> metricHolder
+    ) {
         this.indexSettings = indexSettings;
         this.analysisRegistry = analysisRegistry;
         this.engineFactory = Objects.requireNonNull(engineFactory);
+        this.translogProvider = Objects.requireNonNull(translogProvider);
         // Need to have a mutable arraylist for plugins to add listeners to it
         this.searchOperationListeners = new ArrayList<>(searchOperationListeners);
         this.searchOperationListeners.add(new SearchSlowLog(indexSettings, loggingFieldsProvider));
@@ -562,6 +610,7 @@ public final class IndexModule {
                 shardStoreDeleter,
                 indexAnalyzers,
                 engineFactory,
+                translogProvider,
                 circuitBreakerService,
                 bigArrays,
                 threadPool,

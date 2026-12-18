@@ -91,6 +91,7 @@ import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreMetrics;
 import org.elasticsearch.index.translog.Translog;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.indices.cluster.IndexRemovalReason;
 import org.elasticsearch.indices.cluster.IndicesClusterStateService;
@@ -147,6 +148,7 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
     private final NamedWriteableRegistry namedWriteableRegistry;
     private final SimilarityService similarityService;
     private final EngineFactory engineFactory;
+    private final TranslogProvider translogProvider;
     private final IndexWarmer warmer;
     private volatile Map<Integer, IndexShard> shards = Map.of();
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -194,6 +196,7 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
         ShardStoreDeleter shardStoreDeleter,
         IndexAnalyzers indexAnalyzers,
         EngineFactory engineFactory,
+        TranslogProvider translogProvider,
         CircuitBreakerService circuitBreakerService,
         BigArrays bigArrays,
         ThreadPool threadPool,
@@ -305,6 +308,7 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
         this.directoryFactory = directoryFactory;
         this.recoveryStateFactory = recoveryStateFactory;
         this.engineFactory = Objects.requireNonNull(engineFactory);
+        this.translogProvider = Objects.requireNonNull(translogProvider);
         // initialize this last -- otherwise if the wrapper requires any other member to be non-null we fail with an NPE
         this.readerWrapper = wrapperFactory.apply(this);
         this.searchOperationListeners = Collections.unmodifiableList(searchOperationListeners);
@@ -608,6 +612,7 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
                 mapperService,
                 similarityService,
                 engineFactory,
+                translogProvider,
                 eventListener,
                 readerWrapper,
                 threadPool,
@@ -1141,6 +1146,11 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
 
     public final EngineFactory getEngineFactory() {
         return engineFactory;
+    }
+
+    /** Where this index's shards keep their translogs. */
+    public final TranslogProvider getTranslogProvider() {
+        return translogProvider;
     }
 
     final CheckedFunction<DirectoryReader, DirectoryReader, IOException> getReaderWrapper() {

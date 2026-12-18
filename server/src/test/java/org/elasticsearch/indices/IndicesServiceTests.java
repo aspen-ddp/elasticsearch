@@ -81,6 +81,9 @@ import org.elasticsearch.index.shard.IndexShardState;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.shard.ShardPath;
 import org.elasticsearch.index.similarity.NonNegativeScoresSimilarity;
+import org.elasticsearch.index.translog.LocalTranslogProvider;
+import org.elasticsearch.index.translog.RecordingTranslogProvider;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.IndicesService.ShardDeletionCheckResult;
 import org.elasticsearch.indices.cluster.IndexRemovalReason;
 import org.elasticsearch.indices.recovery.CompositeRecoverySchedulingListener;
@@ -171,15 +174,32 @@ public class IndicesServiceTests extends ESSingleNodeTestCase {
             Setting.Property.IndexScope
         );
 
+        static final class FooTranslogProvider extends RecordingTranslogProvider {}
+
+        private static final Setting<Boolean> FOO_TRANSLOG_SETTING = Setting.boolSetting(
+            "index.foo_translog",
+            false,
+            Setting.Property.IndexScope
+        );
+
         @Override
         public List<Setting<?>> getSettings() {
-            return Collections.singletonList(FOO_INDEX_SETTING);
+            return List.of(FOO_INDEX_SETTING, FOO_TRANSLOG_SETTING);
         }
 
         @Override
         public Optional<EngineFactory> getEngineFactory(final IndexSettings indexSettings) {
             if (FOO_INDEX_SETTING.get(indexSettings.getSettings())) {
                 return Optional.of(new FooEngineFactory());
+            } else {
+                return Optional.empty();
+            }
+        }
+
+        @Override
+        public Optional<TranslogProvider> getTranslogProvider(final IndexSettings indexSettings) {
+            if (FOO_TRANSLOG_SETTING.get(indexSettings.getSettings())) {
+                return Optional.of(new FooTranslogProvider());
             } else {
                 return Optional.empty();
             }
@@ -204,15 +224,32 @@ public class IndicesServiceTests extends ESSingleNodeTestCase {
             Setting.Property.IndexScope
         );
 
+        static final class BarTranslogProvider extends RecordingTranslogProvider {}
+
+        private static final Setting<Boolean> BAR_TRANSLOG_SETTING = Setting.boolSetting(
+            "index.bar_translog",
+            false,
+            Setting.Property.IndexScope
+        );
+
         @Override
         public List<Setting<?>> getSettings() {
-            return Collections.singletonList(BAR_INDEX_SETTING);
+            return List.of(BAR_INDEX_SETTING, BAR_TRANSLOG_SETTING);
         }
 
         @Override
         public Optional<EngineFactory> getEngineFactory(final IndexSettings indexSettings) {
             if (BAR_INDEX_SETTING.get(indexSettings.getSettings())) {
                 return Optional.of(new BarEngineFactory());
+            } else {
+                return Optional.empty();
+            }
+        }
+
+        @Override
+        public Optional<TranslogProvider> getTranslogProvider(final IndexSettings indexSettings) {
+            if (BAR_TRANSLOG_SETTING.get(indexSettings.getSettings())) {
+                return Optional.of(new BarTranslogProvider());
             } else {
                 return Optional.empty();
             }
@@ -855,6 +892,54 @@ public class IndicesServiceTests extends ESSingleNodeTestCase {
         );
         final String pattern =
             ".*multiple engine factories provided for \\[foobar/.*\\]: \\[.*FooEngineFactory\\],\\[.*BarEngineFactory\\].*";
+        assertThat(e, hasToString(matchesRegex(pattern)));
+    }
+
+    public void testGetTranslogProvider() throws IOException {
+        final IndicesService indicesService = getIndicesService();
+
+        final Boolean[] values = new Boolean[] { true, false, null };
+        for (final Boolean value : values) {
+            final Index index = new Index("translog-" + value, UUIDs.randomBase64UUID());
+            final Settings.Builder builder = Settings.builder()
+                .put(IndexMetadata.SETTING_VERSION_CREATED, IndexVersion.current())
+                .put(SETTING_INDEX_UUID, index.getUUID());
+            if (value != null) {
+                builder.put(FooEnginePlugin.FOO_TRANSLOG_SETTING.getKey(), value);
+            }
+            final IndexMetadata indexMetadata = new IndexMetadata.Builder(index.getName()).settings(builder.build())
+                .numberOfShards(1)
+                .numberOfReplicas(0)
+                .build();
+            final IndexService indexService = indicesService.createIndex(indexMetadata, Collections.emptyList(), false);
+            if (value != null && value) {
+                assertThat(indexService.getTranslogProvider(), instanceOf(FooEnginePlugin.FooTranslogProvider.class));
+            } else {
+                assertThat(indexService.getTranslogProvider(), instanceOf(LocalTranslogProvider.class));
+            }
+        }
+    }
+
+    public void testConflictingTranslogProviders() {
+        final Index index = new Index("foobar", UUIDs.randomBase64UUID());
+        final Settings settings = Settings.builder()
+            .put(IndexMetadata.SETTING_VERSION_CREATED, IndexVersion.current())
+            .put(SETTING_INDEX_UUID, index.getUUID())
+            .put(FooEnginePlugin.FOO_TRANSLOG_SETTING.getKey(), true)
+            .put(BarEnginePlugin.BAR_TRANSLOG_SETTING.getKey(), true)
+            .build();
+        final IndexMetadata indexMetadata = new IndexMetadata.Builder(index.getName()).settings(settings)
+            .numberOfShards(1)
+            .numberOfReplicas(0)
+            .build();
+
+        final IndicesService indicesService = getIndicesService();
+        final IllegalStateException e = expectThrows(
+            IllegalStateException.class,
+            () -> indicesService.createIndex(indexMetadata, Collections.emptyList(), false)
+        );
+        final String pattern =
+            ".*multiple translog providers provided for \\[foobar/.*\\]: \\[.*FooTranslogProvider\\],\\[.*BarTranslogProvider\\].*";
         assertThat(e, hasToString(matchesRegex(pattern)));
     }
 

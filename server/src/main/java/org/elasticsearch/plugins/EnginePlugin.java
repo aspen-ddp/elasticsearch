@@ -12,6 +12,7 @@ package org.elasticsearch.plugins;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.engine.EngineFactory;
 import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
+import org.elasticsearch.index.translog.TranslogProvider;
 
 import java.util.Optional;
 import java.util.function.BiConsumer;
@@ -30,6 +31,18 @@ public interface EnginePlugin {
      * @return an optional engine factory
      */
     Optional<EngineFactory> getEngineFactory(IndexSettings indexSettings);
+
+    /**
+     * When an index is created this method is invoked for each engine plugin, so a plugin can keep the index's translog somewhere
+     * other than local files. A plugin that does not should return {@link Optional#empty()}, and the shards use the
+     * {@link org.elasticsearch.index.translog.LocalTranslogProvider}. If multiple plugins return a provider for a given index the
+     * index will not be created and an {@link IllegalStateException} will be thrown during index creation.
+     *
+     * @return an optional translog provider
+     */
+    default Optional<TranslogProvider> getTranslogProvider(IndexSettings indexSettings) {
+        return Optional.empty();
+    }
 
     /**
      * Register the metrics available from the plugin

@@ -64,7 +64,9 @@ import org.elasticsearch.index.IndexVersions;
 import org.elasticsearch.index.engine.Engine;
 import org.elasticsearch.index.seqno.ReplicationTracker;
 import org.elasticsearch.index.seqno.RetentionLease;
+import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.shard.ShardId;
+import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.indices.store.TransportNodesListShardStoreMetadata;
 import org.elasticsearch.test.DummyShardLock;
 import org.elasticsearch.test.ESTestCase;
@@ -630,6 +632,48 @@ public class StoreTests extends ESTestCase {
 
         deleteContent(store.directory());
         IOUtils.close(store);
+    }
+
+    /**
+     * The engine passes {@link Store#trimUnsafeCommits} a function from translog UUID to the translog's global checkpoint, so the
+     * checkpoint can come from a translog that is not in local files. Two commits on one translog, the second above the global
+     * checkpoint the function reports: the store must ask for the last commit's translog UUID and fall back to the first commit.
+     */
+    public void testTrimUnsafeCommitsTakesCheckpointFunction() throws IOException {
+        final ShardId shardId = new ShardId("index", "_na_", 1);
+        try (Store store = new Store(shardId, INDEX_SETTINGS, StoreTests.newDirectory(random()), new DummyShardLock(shardId))) {
+            final String translogUUID = UUIDs.randomBase64UUID();
+            final IndexWriterConfig iwc = newIndexWriterConfig(random(), new MockAnalyzer(random())).setCodec(TestUtil.getDefaultCodec())
+                .setIndexDeletionPolicy(NoDeletionPolicy.INSTANCE);
+            try (IndexWriter writer = new IndexWriter(store.directory(), iwc)) {
+                for (long maxSeqNo : new long[] { 1, 5 }) {
+                    final Document doc = new Document();
+                    doc.add(new TextField("id", Long.toString(maxSeqNo), Field.Store.NO));
+                    writer.addDocument(doc);
+                    writer.setLiveCommitData(
+                        Map.of(
+                            Translog.TRANSLOG_UUID_KEY,
+                            translogUUID,
+                            SequenceNumbers.MAX_SEQ_NO,
+                            Long.toString(maxSeqNo),
+                            SequenceNumbers.LOCAL_CHECKPOINT_KEY,
+                            Long.toString(maxSeqNo)
+                        ).entrySet()
+                    );
+                    writer.commit();
+                }
+            }
+            final List<String> asked = new ArrayList<>();
+            store.trimUnsafeCommits(uuid -> {
+                asked.add(uuid);
+                return 3L;
+            });
+            assertEquals(List.of(translogUUID), asked);
+            final List<IndexCommit> commits = DirectoryReader.listCommits(store.directory());
+            final IndexCommit last = commits.get(commits.size() - 1);
+            assertEquals("1", last.getUserData().get(SequenceNumbers.MAX_SEQ_NO));
+            deleteContent(store.directory());
+        }
     }
 
     public void testCleanupFromSnapshot() throws IOException {

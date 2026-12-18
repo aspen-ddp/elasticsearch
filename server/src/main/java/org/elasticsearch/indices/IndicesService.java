@@ -149,6 +149,8 @@ import org.elasticsearch.index.store.DirectoryMetrics;
 import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreMetrics;
+import org.elasticsearch.index.translog.LocalTranslogProvider;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.index.translog.TranslogStats;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.indices.cluster.IndexRemovalReason;
@@ -284,6 +286,7 @@ public class IndicesService extends AbstractLifecycleComponent
     private final IndicesQueryCache indicesQueryCache;
     private final MetaStateService metaStateService;
     private final Collection<Function<IndexSettings, Optional<EngineFactory>>> engineFactoryProviders;
+    private final Collection<Function<IndexSettings, Optional<TranslogProvider>>> translogProviderProviders;
     private final Map<String, IndexStorePlugin.DirectoryFactory> directoryFactories;
     private final Map<String, IndexStorePlugin.RecoveryStateFactory> recoveryStateFactories;
     private final IndexStorePlugin.IndexFoldersDeletionListener indexFoldersDeletionListeners;
@@ -372,6 +375,7 @@ public class IndicesService extends AbstractLifecycleComponent
         this.cacheCleaner = new CacheCleaner(indicesFieldDataCache, indicesRequestCache, threadPool, this.cleanInterval);
         this.metaStateService = builder.metaStateService;
         this.engineFactoryProviders = builder.engineFactoryProviders;
+        this.translogProviderProviders = builder.translogProviderProviders;
 
         // do not allow any plugin-provided index store type to conflict with a built-in type
         for (final String indexStoreType : builder.directoryFactories.keySet()) {
@@ -885,6 +889,7 @@ public class IndicesService extends AbstractLifecycleComponent
             idxSettings,
             analysisRegistry,
             getEngineFactory(idxSettings),
+            getTranslogProvider(idxSettings),
             directoryFactories,
             () -> allowExpensiveQueries,
             indexNameExpressionResolver,
@@ -976,6 +981,30 @@ public class IndicesService extends AbstractLifecycleComponent
     }
 
     /**
+     * The translog provider of the index: the one a plugin supplies, else the local one. Unlike the engine factory, a closed index
+     * keeps its provider, since its no-op engine still reads and trims the translog.
+     */
+    private TranslogProvider getTranslogProvider(final IndexSettings idxSettings) {
+        final List<TranslogProvider> providers = translogProviderProviders.stream()
+            .map(provider -> provider.apply(idxSettings))
+            .flatMap(Optional::stream)
+            .toList();
+        if (providers.isEmpty()) {
+            return LocalTranslogProvider.INSTANCE;
+        } else if (providers.size() == 1) {
+            return providers.get(0);
+        } else {
+            final String message = String.format(
+                Locale.ROOT,
+                "multiple translog providers provided for %s: %s",
+                idxSettings.getIndex(),
+                providers.stream().map(t -> "[" + t.getClass().getName() + "]").collect(Collectors.joining(","))
+            );
+            throw new IllegalStateException(message);
+        }
+    }
+
+    /**
      * creates a new mapper service for the given index, in order to do administrative work like mapping updates.
      * This *should not* be used for document parsing. Doing so will result in an exception.
      *
@@ -987,6 +1016,7 @@ public class IndicesService extends AbstractLifecycleComponent
             idxSettings,
             analysisRegistry,
             getEngineFactory(idxSettings),
+            getTranslogProvider(idxSettings),
             directoryFactories,
             () -> allowExpensiveQueries,
             indexNameExpressionResolver,

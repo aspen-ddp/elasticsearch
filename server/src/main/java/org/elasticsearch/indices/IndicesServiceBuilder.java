@@ -37,6 +37,7 @@ import org.elasticsearch.index.store.PluggableDirectoryMetricsHolder;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreMetrics;
 import org.elasticsearch.index.store.ThreadLocalDirectoryMetricHolder;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.indices.recovery.ThrottlingRecoveryService;
 import org.elasticsearch.plugins.EnginePlugin;
@@ -81,6 +82,7 @@ public class IndicesServiceBuilder {
     Client client;
     MetaStateService metaStateService;
     Collection<Function<IndexSettings, Optional<EngineFactory>>> engineFactoryProviders = List.of();
+    Collection<Function<IndexSettings, Optional<TranslogProvider>>> translogProviderProviders = List.of();
     Map<String, IndexStorePlugin.DirectoryFactory> directoryFactories = Map.of();
     @Nullable
     ValuesSourceRegistry valuesSourceRegistry;
@@ -269,6 +271,9 @@ public class IndicesServiceBuilder {
         // collect engine factory providers from plugins
         engineFactoryProviders = pluginsService.filterPlugins(EnginePlugin.class)
             .<Function<IndexSettings, Optional<EngineFactory>>>map(plugin -> plugin::getEngineFactory)
+            .toList();
+        translogProviderProviders = pluginsService.filterPlugins(EnginePlugin.class)
+            .<Function<IndexSettings, Optional<TranslogProvider>>>map(plugin -> plugin::getTranslogProvider)
             .toList();
 
         directoryMetricHolderMap = new HashMap<>();

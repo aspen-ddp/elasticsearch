@@ -54,6 +54,7 @@ import org.elasticsearch.common.settings.Setting;
 import org.elasticsearch.common.settings.Setting.Property;
 import org.elasticsearch.common.unit.ByteSizeUnit;
 import org.elasticsearch.core.AbstractRefCounted;
+import org.elasticsearch.core.CheckedFunction;
 import org.elasticsearch.core.IOUtils;
 import org.elasticsearch.core.Nullable;
 import org.elasticsearch.core.RefCounted;
@@ -1555,14 +1556,24 @@ public class Store extends AbstractIndexShardComponent implements Closeable, Ref
      * translog generation of a commit is calculated based on the current local checkpoint. The local checkpoint of c3 is 1
      * while the local checkpoint of c2 is 2.
      */
+    @Deprecated
     public void trimUnsafeCommits(final Path translogPath) throws IOException {
+        trimUnsafeCommits(translogUUID -> Translog.readGlobalCheckpoint(translogPath, translogUUID));
+    }
+
+    /**
+     * Tries to find a safe commit point in the shard's directory and deletes the commits after it, as {@link #trimUnsafeCommits(Path)}
+     * does, reading the translog's last durable global checkpoint through {@code globalCheckpointOfTranslog}, which is given the last
+     * commit's translog UUID. The engine passes its translog provider's reader, so the translog need not be in local files.
+     */
+    public void trimUnsafeCommits(final CheckedFunction<String, Long, IOException> globalCheckpointOfTranslog) throws IOException {
         metadataLock.writeLock().lock();
         try {
             final List<IndexCommit> existingCommits = DirectoryReader.listCommits(directory);
             assert existingCommits.isEmpty() == false;
             final IndexCommit lastIndexCommit = existingCommits.get(existingCommits.size() - 1);
             final String translogUUID = lastIndexCommit.getUserData().get(Translog.TRANSLOG_UUID_KEY);
-            final long lastSyncedGlobalCheckpoint = Translog.readGlobalCheckpoint(translogPath, translogUUID);
+            final long lastSyncedGlobalCheckpoint = globalCheckpointOfTranslog.apply(translogUUID);
             final IndexCommit startingIndexCommit = CombinedDeletionPolicy.findSafeCommitPoint(existingCommits, lastSyncedGlobalCheckpoint);
             if (startingIndexCommit.equals(lastIndexCommit) == false) {
                 try (IndexWriter writer = newTemporaryAppendingIndexWriter(directory, startingIndexCommit)) {

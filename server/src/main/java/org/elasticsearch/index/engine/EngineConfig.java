@@ -34,7 +34,9 @@ import org.elasticsearch.index.seqno.RetentionLeases;
 import org.elasticsearch.index.shard.EngineResetLock;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.LocalTranslogProvider;
 import org.elasticsearch.index.translog.TranslogConfig;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.IndexingMemoryController;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.plugins.IndexStorePlugin;
@@ -172,6 +174,8 @@ public final class EngineConfig {
     @Nullable
     private final IndexWriter.IndexReaderWarmer mergedSegmentWarmer;
 
+    private final TranslogProvider translogProvider;
+
     private EngineConfig(
         ShardId shardId,
         ThreadPool threadPool,
@@ -205,7 +209,8 @@ public final class EngineConfig {
         MergeMetrics mergeMetrics,
         FlushMetrics flushMetrics,
         Function<ElasticsearchIndexDeletionPolicy, ElasticsearchIndexDeletionPolicy> indexDeletionPolicyWrapper,
-        @Nullable IndexWriter.IndexReaderWarmer mergedSegmentWarmer
+        @Nullable IndexWriter.IndexReaderWarmer mergedSegmentWarmer,
+        TranslogProvider translogProvider
     ) {
         this.shardId = shardId;
         this.indexSettings = indexSettings;
@@ -258,6 +263,7 @@ public final class EngineConfig {
         this.flushMetrics = flushMetrics;
         this.indexDeletionPolicyWrapper = indexDeletionPolicyWrapper;
         this.mergedSegmentWarmer = mergedSegmentWarmer;
+        this.translogProvider = Objects.requireNonNull(translogProvider);
     }
 
     /**
@@ -532,6 +538,13 @@ public final class EngineConfig {
         return mergedSegmentWarmer;
     }
 
+    /**
+     * Where the engine's translog lives: the engine opens its translog and reads the translog's global checkpoint only through it.
+     */
+    public TranslogProvider getTranslogProvider() {
+        return translogProvider;
+    }
+
     public static final class Builder {
         private ShardId shardId;
         private ThreadPool threadPool;
@@ -566,6 +579,7 @@ public final class EngineConfig {
         private FlushMetrics flushMetrics = FlushMetrics.NOOP;
         private Function<ElasticsearchIndexDeletionPolicy, ElasticsearchIndexDeletionPolicy> indexDeletionPolicyWrapper;
         private IndexWriter.IndexReaderWarmer mergedSegmentWarmer;
+        private TranslogProvider translogProvider = LocalTranslogProvider.INSTANCE;
 
         Builder() {}
 
@@ -603,6 +617,7 @@ public final class EngineConfig {
             this.flushMetrics = config.flushMetrics;
             this.indexDeletionPolicyWrapper = config.indexDeletionPolicyWrapper;
             this.mergedSegmentWarmer = config.mergedSegmentWarmer;
+            this.translogProvider = config.translogProvider;
         }
 
         public Builder shardId(ShardId shardId) {
@@ -772,6 +787,11 @@ public final class EngineConfig {
             return this;
         }
 
+        public Builder translogProvider(TranslogProvider translogProvider) {
+            this.translogProvider = translogProvider;
+            return this;
+        }
+
         public EngineConfig build() {
             return new EngineConfig(
                 shardId,
@@ -806,7 +826,8 @@ public final class EngineConfig {
                 mergeMetrics,
                 flushMetrics,
                 indexDeletionPolicyWrapper,
-                mergedSegmentWarmer
+                mergedSegmentWarmer,
+                translogProvider
             );
         }
     }

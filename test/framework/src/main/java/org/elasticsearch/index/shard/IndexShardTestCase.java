@@ -71,6 +71,7 @@ import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.similarity.SimilarityService;
 import org.elasticsearch.index.snapshots.IndexShardSnapshotStatus;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.LocalTranslogProvider;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.indices.breaker.CircuitBreakerMetrics;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
@@ -723,6 +724,7 @@ public abstract class IndexShardTestCase extends ESTestCase {
                 mapperService,
                 similarityService,
                 engineFactory,
+                LocalTranslogProvider.INSTANCE,
                 indexEventListener,
                 indexReaderWrapper,
                 threadPool,

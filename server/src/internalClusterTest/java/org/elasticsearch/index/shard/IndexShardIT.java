@@ -837,6 +837,7 @@ public class IndexShardIT extends ESSingleNodeTestCase {
             indexService.mapperService(),
             indexService.similarityService(),
             shard.getEngineFactory(),
+            shard.getTranslogProvider(),
             indexService.getIndexEventListener(),
             wrapper,
             indexService.getThreadPool(),

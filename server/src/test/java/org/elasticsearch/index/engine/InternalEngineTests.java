@@ -133,6 +133,7 @@ import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.shard.ShardUtils;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.translog.EngineTranslog;
+import org.elasticsearch.index.translog.RecordingTranslogProvider;
 import org.elasticsearch.index.translog.SnapshotMatchers;
 import org.elasticsearch.index.translog.TestTranslog;
 import org.elasticsearch.index.translog.Translog;
@@ -3919,6 +3920,31 @@ public class InternalEngineTests extends EngineTestCase {
                 assertThat(topDocs.totalHits.value(), equalTo(0L));
             }
         }
+    }
+
+    /**
+     * The engine reaches its translog only through the provider on its config: opening it, and reading the global checkpoint that
+     * decides which commits are safe.
+     */
+    public void testOpensTranslogThroughProvider() throws IOException {
+        final String translogUUID = engine.getTranslog().getTranslogUUID();
+        engine.close();
+        final RecordingTranslogProvider provider = new RecordingTranslogProvider();
+        engine = new InternalEngine(EngineConfig.builder(engine.config()).translogProvider(provider).build());
+        assertThat(
+            provider.calls(),
+            equalTo(
+                List.of(
+                    new RecordingTranslogProvider.Call("readGlobalCheckpoint", translogUUID),
+                    new RecordingTranslogProvider.Call("openTranslog", translogUUID)
+                )
+            )
+        );
+        recoverFromTranslog(engine, translogHandler, Long.MAX_VALUE);
+        final ParsedDocument doc = testParsedDocument("1", null, testDocument(), new BytesArray("{}"));
+        engine.index(indexForDoc(doc));
+        engine.refresh("test");
+        assertVisibleCount(engine, 1);
     }
 
     public void testTranslogReplay() throws IOException {
