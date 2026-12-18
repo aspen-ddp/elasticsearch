@@ -182,6 +182,77 @@ public class PostWriteRefreshTests extends IndexShardTestCase {
         }
     }
 
+    /**
+     * A role strategy can give a searchable (DEFAULT) primary unpromotable copies; a wait_for write must still reach them.
+     */
+    public void testWaitUntilRefreshesUnpromotablesOfSearchablePrimary() throws IOException {
+        final IndexShard primary = spy(newShard(true));
+        recoverShardFromStore(primary);
+        ReplicationGroup realReplicationGroup = primary.getReplicationGroup();
+        try {
+            assertTrue(primary.routingEntry().isSearchable());
+            String id = "0";
+            Engine.IndexResult result = indexDoc(primary, "_doc", id);
+            PlainActionFuture<Boolean> f = new PlainActionFuture<>();
+            PostWriteRefresh postWriteRefresh = new PostWriteRefresh(transportService);
+
+            ReplicationGroup replicationGroup = mock(ReplicationGroup.class);
+            IndexShardRoutingTable routingTable = mock(IndexShardRoutingTable.class);
+            ShardId shardId = primary.shardId();
+            when(primary.getReplicationGroup()).thenReturn(replicationGroup).thenReturn(realReplicationGroup);
+            when(replicationGroup.getRoutingTable()).thenReturn(routingTable);
+            ShardRouting shardRouting = ShardRouting.newUnassigned(
+                shardId,
+                false,
+                RecoverySource.PeerRecoverySource.INSTANCE,
+                new UnassignedInfo(UnassignedInfo.Reason.INDEX_CREATED, "message"),
+                ShardRouting.Role.SEARCH_ONLY,
+                RecoveryPriority.UNASSIGNED_EXPECTED
+            );
+            when(routingTable.unpromotableShards()).thenReturn(List.of(shardRouting));
+            when(routingTable.shardId()).thenReturn(shardId);
+            postWriteRefresh.refreshShard(
+                WriteRequest.RefreshPolicy.WAIT_UNTIL,
+                primary,
+                result.getTranslogLocation(),
+                f,
+                postWriteRefreshTimeout
+            );
+            Releasable releasable = simulateScheduledRefresh(primary, false);
+            f.actionGet();
+            assertTrue(unpromotableRefreshRequestReceived.get());
+            assertEngineContainsIdNoRefresh(primary, id);
+            releasable.close();
+        } finally {
+            closeShards(primary, primary);
+        }
+    }
+
+    public void testWaitUntilWithoutUnpromotablesSendsNothing() throws IOException {
+        final IndexShard primary = newShard(true);
+        recoverShardFromStore(primary);
+        try {
+            assertTrue(primary.routingEntry().isSearchable());
+            assertTrue(primary.getReplicationGroup().getRoutingTable().unpromotableShards().isEmpty());
+            String id = "0";
+            Engine.IndexResult result = indexDoc(primary, "_doc", id);
+            PlainActionFuture<Boolean> f = new PlainActionFuture<>();
+            new PostWriteRefresh(transportService).refreshShard(
+                WriteRequest.RefreshPolicy.WAIT_UNTIL,
+                primary,
+                result.getTranslogLocation(),
+                f,
+                postWriteRefreshTimeout
+            );
+            Releasable releasable = simulateScheduledRefresh(primary, false);
+            f.actionGet();
+            assertFalse(unpromotableRefreshRequestReceived.get());
+            releasable.close();
+        } finally {
+            closeShards(primary, primary);
+        }
+    }
+
     public void testWaitUntilRefreshReplicaShard() throws IOException {
         final IndexShard primary = newShard(true);
         recoverShardFromStore(primary);

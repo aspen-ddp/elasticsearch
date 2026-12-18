@@ -54,6 +54,10 @@ public class PostWriteRefresh {
                 public void onResponse(Boolean forced) {
                     if (location != null && indexShard.routingEntry().isSearchable() == false) {
                         refreshUnpromotables(indexShard, location, listener, forced, postWriteRefreshTimeout);
+                    } else if (location != null && indexShard.getReplicationGroup().getRoutingTable().unpromotableShards().size() > 0) {
+                        // A searchable primary has already refreshed here, but a role strategy can still give it unpromotable
+                        // (e.g. search-only) copies, which only hear of new data through this request.
+                        refreshUnpromotablesOfSearchablePrimary(indexShard, listener, forced, postWriteRefreshTimeout);
                     } else {
                         listener.onResponse(forced);
                     }
@@ -98,6 +102,32 @@ public class PostWriteRefresh {
             indexShard.addRefreshListener(location, listener::onResponse);
         } else {
             listener.onResponse(false);
+        }
+    }
+
+    /**
+     * Notifies the unpromotable copies of a searchable primary once its wait_for refresh has happened, with the generation of the
+     * commit its current reader is open on, as {@link WriteRequest.RefreshPolicy#IMMEDIATE} does through its refresh result.
+     */
+    private void refreshUnpromotablesOfSearchablePrimary(
+        IndexShard indexShard,
+        ActionListener<Boolean> listener,
+        boolean forced,
+        @Nullable TimeValue postWriteRefreshTimeout
+    ) {
+        final long generation;
+        try (Engine.Searcher searcher = indexShard.acquireSearcher(POST_WRITE_REFRESH_ORIGIN)) {
+            generation = searcher.getDirectoryReader().getIndexCommit().getGeneration();
+        } catch (Exception e) {
+            listener.onFailure(e);
+            return;
+        }
+        try (
+            ThreadContext.StoredContext ignore = transportService.getThreadPool()
+                .getThreadContext()
+                .stashWithOrigin(POST_WRITE_REFRESH_ORIGIN)
+        ) {
+            sendUnpromotableRequests(indexShard, generation, forced, listener, postWriteRefreshTimeout);
         }
     }
 
