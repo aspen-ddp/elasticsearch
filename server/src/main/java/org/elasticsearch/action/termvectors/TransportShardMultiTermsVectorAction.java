@@ -109,7 +109,8 @@ public class TransportShardMultiTermsVectorAction extends TransportSingleShardAc
         ShardId shardId,
         ActionListener<MultiTermVectorsShardResponse> listener
     ) throws IOException {
-        if (stateless) {
+        final IndexShard indexShard = indicesService.indexServiceSafe(shardId.getIndex()).getShard(shardId.id());
+        if (TransportTermVectorsAction.mustEnsureDocsSearchable(indexShard.routingEntry(), stateless)) {
             // Keep ids and routings parallel by deriving both from the same filtered list of realtime requests.
             final List<TermVectorsRequest> realTimeRequests = request.requests.stream().filter(TermVectorsRequest::realtime).toList();
             final String[] realTimeIds = realTimeRequests.stream().map(TermVectorsRequest::id).toArray(String[]::new);
