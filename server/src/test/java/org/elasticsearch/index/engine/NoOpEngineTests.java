@@ -184,7 +184,7 @@ public class NoOpEngineTests extends EngineTestCase {
             }
         }
         // prevent translog from trimming so we can test trimUnreferencedFiles in NoOpEngine.
-        final Translog.Snapshot snapshot = engine.getTranslog().newSnapshot();
+        final Translog.Snapshot snapshot = getTranslog(engine).newSnapshot();
         engine.flush(true, true);
         engine.close();
 

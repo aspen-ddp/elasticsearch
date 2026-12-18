@@ -21,7 +21,7 @@ import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.engine.Engine;
 import org.elasticsearch.index.engine.EngineConfig;
 import org.elasticsearch.index.engine.EngineException;
-import org.elasticsearch.index.translog.Translog;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.indices.IndexingMemoryController;
 import org.elasticsearch.indices.recovery.CompositeRecoverySchedulingListener;
 import org.elasticsearch.indices.recovery.RecoverySchedulingListener;
@@ -526,7 +526,7 @@ public class StatelessPreFlushRelocationIT extends AbstractStatelessPluginIntegT
                 }
 
                 @Override
-                protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+                protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                     CountDownLatch block = unblockCommitLatch;
                     CountDownLatch started = commitStartedLatch;
                     if (started != null) {

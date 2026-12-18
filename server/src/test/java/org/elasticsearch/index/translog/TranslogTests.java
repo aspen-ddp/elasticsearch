@@ -48,6 +48,7 @@ import org.elasticsearch.common.xcontent.XContentHelper;
 import org.elasticsearch.core.Assertions;
 import org.elasticsearch.core.IOUtils;
 import org.elasticsearch.core.Tuple;
+import org.elasticsearch.env.Environment;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.IndexVersion;
 import org.elasticsearch.index.VersionType;
@@ -367,6 +368,10 @@ public class TranslogTests extends ESTestCase {
             }
         } while (Translog.PARSE_STRICT_ID_PATTERN.matcher(string).matches() || validPathString == false);
         return string;
+    }
+
+    public void testTotalDiskSpaceIsTheTranslogFileStore() throws IOException {
+        assertEquals(Environment.getFileStore(translog.location()).getTotalSpace(), translog.totalDiskSpace().getBytes());
     }
 
     public void testSimpleOperations() throws IOException {

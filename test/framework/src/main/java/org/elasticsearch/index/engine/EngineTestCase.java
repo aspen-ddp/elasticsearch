@@ -115,6 +115,7 @@ import org.elasticsearch.index.shard.SearcherHelper;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.store.LuceneFilesExtensions;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogDeletionPolicy;
@@ -1459,12 +1460,15 @@ public abstract class EngineTestCase extends ESTestCase {
     }
 
     /**
-     * Exposes a translog associated with the given engine for testing purpose.
+     * Exposes the local translog associated with the given engine for testing purpose. The engine sees its translog only as an
+     * {@link EngineTranslog}; engines built by this test framework use the local {@link Translog}, so the cast holds for them.
      */
     public static Translog getTranslog(Engine engine) {
         assert engine instanceof InternalEngine : "only InternalEngines have translogs, got: " + engine.getClass();
         InternalEngine internalEngine = (InternalEngine) engine;
-        return internalEngine.getTranslog();
+        EngineTranslog translog = internalEngine.getTranslog();
+        assert translog instanceof Translog : "only local translogs are exposed, got: " + translog.getClass();
+        return (Translog) translog;
     }
 
     /**

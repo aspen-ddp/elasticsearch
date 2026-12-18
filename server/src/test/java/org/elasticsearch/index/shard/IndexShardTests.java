@@ -130,6 +130,7 @@ import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreStats;
 import org.elasticsearch.index.store.StoreUtils;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.index.translog.TestTranslog;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogCorruptedException;
@@ -5513,7 +5514,7 @@ public class IndexShardTests extends IndexShardTestCase {
             CountDownLatch readyToCompleteFlushLatch = new CountDownLatch(1);
             IndexShard shard = newStartedShard(false, Settings.EMPTY, config -> new InternalEngine(config) {
                 @Override
-                protected void commitIndexWriter(final IndexWriter writer, final Translog translog) throws IOException {
+                protected void commitIndexWriter(final IndexWriter writer, final EngineTranslog translog) throws IOException {
                     safeAwait(readyToCompleteFlushLatch);
                     super.commitIndexWriter(writer, translog);
                 }

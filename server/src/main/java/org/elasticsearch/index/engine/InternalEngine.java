@@ -67,7 +67,6 @@ import org.elasticsearch.common.lucene.uid.VersionsAndSeqNoResolver.DocIdAndSeqN
 import org.elasticsearch.common.lucene.uid.VersionsAndSeqNoResolver.DocIdAndVersion;
 import org.elasticsearch.common.metrics.CounterMetric;
 import org.elasticsearch.common.metrics.MeanMetric;
-import org.elasticsearch.common.unit.ByteSizeUnit;
 import org.elasticsearch.common.unit.ByteSizeValue;
 import org.elasticsearch.common.util.Maps;
 import org.elasticsearch.common.util.concurrent.AbstractRunnable;
@@ -82,7 +81,6 @@ import org.elasticsearch.core.Nullable;
 import org.elasticsearch.core.Releasable;
 import org.elasticsearch.core.SuppressForbidden;
 import org.elasticsearch.core.Tuple;
-import org.elasticsearch.env.Environment;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.IndexVersion;
 import org.elasticsearch.index.IndexVersions;
@@ -109,6 +107,7 @@ import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.shard.ShardLongFieldRange;
 import org.elasticsearch.index.shard.ShardSplittingQuery;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogCorruptedException;
@@ -159,7 +158,7 @@ public class InternalEngine extends Engine {
      */
     private volatile long lastDeleteVersionPruneTimeMSec;
 
-    private final Translog translog;
+    private final EngineTranslog translog;
     private final ElasticsearchMergeScheduler mergeScheduler;
 
     private final IndexWriter indexWriter;
@@ -281,7 +280,7 @@ public class InternalEngine extends Engine {
         final TranslogDeletionPolicy translogDeletionPolicy = new TranslogDeletionPolicy();
         store.incRef();
         IndexWriter writer = null;
-        Translog translog = null;
+        EngineTranslog translog = null;
         ExternalReaderManager externalReaderManager = null;
         ElasticsearchReaderManager internalReaderManager = null;
         MergeScheduler scheduler = null;
@@ -306,7 +305,7 @@ public class InternalEngine extends Engine {
                 );
                 assert translog.getGeneration() != null;
                 this.translog = translog;
-                this.totalDiskSpace = ByteSizeValue.of(Environment.getFileStore(translog.location()).getTotalSpace(), ByteSizeUnit.BYTES);
+                this.totalDiskSpace = translog.totalDiskSpace();
                 this.lastCommittedSegmentInfos = store.readLastCommittedSegmentsInfo();
                 this.softDeletesPolicy = newSoftDeletesPolicy();
                 this.indexDeletionPolicy = newIndexDeletionPolicy(engineConfig, logger, translog, softDeletesPolicy);
@@ -434,7 +433,7 @@ public class InternalEngine extends Engine {
     protected ElasticsearchIndexDeletionPolicy newIndexDeletionPolicy(
         EngineConfig engineConfig,
         Logger logger,
-        Translog translog,
+        EngineTranslog translog,
         SoftDeletesPolicy softDeletesPolicy
     ) {
         var wrapper = engineConfig.getIndexDeletionPolicyWrapper();
@@ -717,7 +716,7 @@ public class InternalEngine extends Engine {
         return translog.newSnapshot(fromSeqNo, toSeqNo);
     }
 
-    private Translog openTranslog(
+    private EngineTranslog openTranslog(
         EngineConfig engineConfig,
         TranslogDeletionPolicy translogDeletionPolicy,
         LongSupplier globalCheckpointSupplier,
@@ -740,7 +739,7 @@ public class InternalEngine extends Engine {
     }
 
     // Package private for testing purposes only
-    Translog getTranslog() {
+    EngineTranslog getTranslog() {
         ensureOpen();
         return translog;
     }
@@ -3993,7 +3992,7 @@ public class InternalEngine extends Engine {
      * @param writer   the index writer to commit
      * @param translog the translog
      */
-    protected void commitIndexWriter(final IndexWriter writer, final Translog translog) throws IOException {
+    protected void commitIndexWriter(final IndexWriter writer, final EngineTranslog translog) throws IOException {
         assert isFlushLockIsHeldByCurrentThread();
         ensureCanFlush();
         try {

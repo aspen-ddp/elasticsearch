@@ -17,7 +17,7 @@ import org.elasticsearch.core.TimeValue;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.engine.EngineConfig;
 import org.elasticsearch.index.engine.EngineException;
-import org.elasticsearch.index.translog.Translog;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.plugins.Plugin;
 import org.elasticsearch.plugins.internal.DocumentParsingProvider;
 import org.elasticsearch.test.junit.annotations.TestLogging;
@@ -106,7 +106,7 @@ public class StatelessConcurrentRefreshIT extends AbstractStatelessPluginIntegTe
                 statelessCommitService.getShardLocalCommitsTracker(engineConfig.getShardId()).shardLocalReadersTracker()
             ) {
                 @Override
-                protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+                protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                     final CyclicBarrier barrier = commitIndexWriterBarrierReference.get();
                     if (barrier != null) {
                         safeAwait(barrier);

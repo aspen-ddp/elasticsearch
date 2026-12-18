@@ -132,6 +132,7 @@ import org.elasticsearch.index.shard.SearcherHelper;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.shard.ShardUtils;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.index.translog.SnapshotMatchers;
 import org.elasticsearch.index.translog.TestTranslog;
 import org.elasticsearch.index.translog.Translog;
@@ -790,7 +791,7 @@ public class InternalEngineTests extends EngineTestCase {
             recoveringEngine = new InternalEngine(initialEngine.config()) {
 
                 @Override
-                protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+                protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                     committed.set(true);
                     super.commitIndexWriter(writer, translog);
                 }
@@ -813,7 +814,7 @@ public class InternalEngineTests extends EngineTestCase {
         engine = new InternalEngine(engine.config()) {
 
             @Override
-            protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+            protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                 preCommitGen.set(getPreCommitSegmentGeneration());
                 lastSegmentInfoGenUponCommit.set(getLastCommittedSegmentInfos().getGeneration());
                 super.commitIndexWriter(writer, translog);
@@ -1438,20 +1439,20 @@ public class InternalEngineTests extends EngineTestCase {
 
         engine.flush();
         assertThat(engine.getTranslog().currentFileGeneration(), equalTo(3L));
-        assertThat(engine.getTranslog().getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
+        assertThat(getTranslog(engine).getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
 
         engine.flush();
         assertThat(engine.getTranslog().currentFileGeneration(), equalTo(3L));
-        assertThat(engine.getTranslog().getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
+        assertThat(getTranslog(engine).getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
 
         engine.flush(true, true);
         assertThat(engine.getTranslog().currentFileGeneration(), equalTo(3L));
-        assertThat(engine.getTranslog().getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
+        assertThat(getTranslog(engine).getMinFileGeneration(), equalTo(inSync ? 3L : 2L));
 
         globalCheckpoint.set(engine.getPersistedLocalCheckpoint());
         engine.flush(true, true);
         assertThat(engine.getTranslog().currentFileGeneration(), equalTo(3L));
-        assertThat(engine.getTranslog().getMinFileGeneration(), equalTo(3L));
+        assertThat(getTranslog(engine).getMinFileGeneration(), equalTo(3L));
     }
 
     public void testSyncTranslogConcurrently() throws Exception {
@@ -3848,7 +3849,7 @@ public class InternalEngineTests extends EngineTestCase {
                 ) {
 
                     @Override
-                    protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+                    protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                         super.commitIndexWriter(writer, translog);
                         if (throwErrorOnCommit.get()) {
                             throw new RuntimeException("power's out");
@@ -5560,7 +5561,7 @@ public class InternalEngineTests extends EngineTestCase {
             // skip to the op that we added to the translog
             Translog.Operation op;
             Translog.Operation last = null;
-            try (Translog.Snapshot snapshot = noOpEngine.getTranslog().newSnapshot()) {
+            try (Translog.Snapshot snapshot = getTranslog(noOpEngine).newSnapshot()) {
                 while ((op = snapshot.next()) != null) {
                     last = op;
                 }
@@ -5682,7 +5683,7 @@ public class InternalEngineTests extends EngineTestCase {
                 getStallingSeqNoGenerator(latchReference, barrier, stall, expectedLocalCheckpoint)
             );
             final InternalEngine finalActualEngine = actualEngine;
-            final Translog translog = finalActualEngine.getTranslog();
+            final Translog translog = getTranslog(finalActualEngine);
             final long generation = finalActualEngine.getTranslog().currentFileGeneration();
             for (int i = 0; i < numberOfTriplets; i++) {
                 /*
@@ -5809,7 +5810,7 @@ public class InternalEngineTests extends EngineTestCase {
                 assertThat(seqNoStats.getMaxSeqNo(), equalTo(prevSeqNoStats.getMaxSeqNo()));
                 assertThat(
                     "restore from local translog must not add operations to translog",
-                    engine.getTranslog().totalOperationsByMinGen(currentTranslogGeneration),
+                    getTranslog(engine).totalOperationsByMinGen(currentTranslogGeneration),
                     equalTo(0)
                 );
             }
@@ -6121,7 +6122,7 @@ public class InternalEngineTests extends EngineTestCase {
         final AtomicLong lastSyncedGlobalCheckpointBeforeCommit = new AtomicLong(Translog.readGlobalCheckpoint(translogPath, translogUUID));
         try (InternalEngine engine = new InternalEngine(engineConfig) {
             @Override
-            protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+            protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                 lastSyncedGlobalCheckpointBeforeCommit.set(Translog.readGlobalCheckpoint(translogPath, translogUUID));
                 // Advance the global checkpoint during the flush to create a lag between a persisted global checkpoint in the translog
                 // (this value is visible to the deletion policy) and an in memory global checkpoint in the SequenceNumbersService.
@@ -6321,7 +6322,7 @@ public class InternalEngineTests extends EngineTestCase {
             globalCheckpoint.set(randomLongBetween(engine.getPersistedLocalCheckpoint(), Long.MAX_VALUE));
             engine.syncTranslog();
             assertThat(DirectoryReader.listCommits(store.directory()), contains(commits.getLast()));
-            assertThat(engine.getTranslog().totalOperations(), equalTo(0));
+            assertThat(getTranslog(engine).totalOperations(), equalTo(0));
         }
     }
 
@@ -6359,7 +6360,7 @@ public class InternalEngineTests extends EngineTestCase {
     public void testShouldPeriodicallyFlushOnSize() throws Exception {
         assertThat("Empty engine does not need flushing", engine.shouldPeriodicallyFlush(), equalTo(false));
         // A new engine may have more than one empty translog files - the test should account this extra.
-        final Translog translog = engine.getTranslog();
+        final Translog translog = getTranslog(engine);
         final IntSupplier uncommittedTranslogOperationsSinceLastCommit = () -> {
             long localCheckpoint = Long.parseLong(engine.getLastCommittedSegmentInfos().userData.get(SequenceNumbers.LOCAL_CHECKPOINT_KEY));
             return translog.totalOperationsByMinGen(translog.getMinGenerationForSeqNo(localCheckpoint + 1).translogFileGeneration());
@@ -6731,7 +6732,7 @@ public class InternalEngineTests extends EngineTestCase {
                 }
                 globalCheckpoint.set(randomInt(maxSeqNo));
                 engine.syncTranslog();
-                minTranslogGen = engine.getTranslog().getMinFileGeneration();
+                minTranslogGen = getTranslog(engine).getMinFileGeneration();
             }
 
             store.trimUnsafeCommits(config.getTranslogConfig().getTranslogPath());
@@ -7396,7 +7397,7 @@ public class InternalEngineTests extends EngineTestCase {
                 if (engine.getSeqNoStats(globalCheckpoint.get()).getMaxSeqNo() == globalCheckpoint.get()) {
                     assertThat(
                         "engine should trim all unreferenced translog after recovery",
-                        engine.getTranslog().getMinFileGeneration(),
+                        getTranslog(engine).getMinFileGeneration(),
                         equalTo(engine.getTranslog().currentFileGeneration())
                     );
                 }
@@ -8190,7 +8191,7 @@ public class InternalEngineTests extends EngineTestCase {
         final var barrierReference = new AtomicReference<CyclicBarrier>();
         engine = new InternalTestEngine(engine.config()) {
             @Override
-            protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+            protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
                 final CyclicBarrier barrier = barrierReference.get();
                 if (barrier != null) {
                     safeAwait(barrier);

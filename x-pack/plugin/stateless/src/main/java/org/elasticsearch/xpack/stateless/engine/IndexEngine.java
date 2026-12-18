@@ -65,6 +65,7 @@ import org.elasticsearch.index.seqno.LocalCheckpointTracker;
 import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.shard.ShardId;
 import org.elasticsearch.index.shard.ShardSplittingQuery;
+import org.elasticsearch.index.translog.EngineTranslog;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.plugins.internal.DocumentParsingProvider;
 import org.elasticsearch.plugins.internal.DocumentSizeAccumulator;
@@ -621,7 +622,7 @@ public class IndexEngine extends InternalEngine {
     }
 
     @Override
-    protected void commitIndexWriter(IndexWriter writer, Translog translog) throws IOException {
+    protected void commitIndexWriter(IndexWriter writer, EngineTranslog translog) throws IOException {
         assert isFlushLockIsHeldByCurrentThread();
         // We must fetch the max uploaded translog file BEFORE performing the commit. Since all of those operations were written to
         // Lucene at this point, it is safe to start with the next file. The flush thread synchronously kicks of the commit upload

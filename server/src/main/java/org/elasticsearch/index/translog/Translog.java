@@ -30,11 +30,14 @@ import org.elasticsearch.common.io.stream.StreamInput;
 import org.elasticsearch.common.io.stream.StreamOutput;
 import org.elasticsearch.common.io.stream.Writeable;
 import org.elasticsearch.common.lucene.uid.Versions;
+import org.elasticsearch.common.unit.ByteSizeUnit;
+import org.elasticsearch.common.unit.ByteSizeValue;
 import org.elasticsearch.common.util.BigArrays;
 import org.elasticsearch.common.xcontent.XContentHelper;
 import org.elasticsearch.core.IOUtils;
 import org.elasticsearch.core.Nullable;
 import org.elasticsearch.core.Releasable;
+import org.elasticsearch.env.Environment;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.engine.Engine;
 import org.elasticsearch.index.engine.IndexOperationBatch;
@@ -101,7 +104,7 @@ import static org.elasticsearch.index.translog.TranslogConfig.EMPTY_TRANSLOG_BUF
  * operation etc. are still preserved.
  * </p>
  */
-public class Translog extends AbstractIndexShardComponent implements IndexShardComponent, Closeable {
+public class Translog extends AbstractIndexShardComponent implements IndexShardComponent, EngineTranslog {
 
     public static final TransportVersion REORDERED_TRANSLOG_OPERATIONS = TransportVersion.fromName("reordered_translog_operations");
 
@@ -387,6 +390,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     }
 
     /** Returns {@code true} if this {@code Translog} is still open. */
+    @Override
     public boolean isOpen() {
         return closed.get() == false;
     }
@@ -438,6 +442,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * Returns the generation of the current transaction log.
      */
+    @Override
     public long currentFileGeneration() {
         readLock.lock();
         try {
@@ -537,6 +542,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * Returns the size in bytes of the translog files at least the given generation
      */
+    @Override
     public long sizeInBytesByMinGen(long minGeneration) {
         readLock.lock();
         try {
@@ -624,6 +630,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * @return the location of the operation in the translog
      * @throws IOException if adding the operation to the translog resulted in an I/O exception
      */
+    @Override
     public Location add(final Operation operation) throws IOException {
         try (RecyclerBytesStreamOutput out = new RecyclerBytesStreamOutput(bigArrays.bytesRefRecycler())) {
             writeHeaderWithSize(out, operation);
@@ -674,6 +681,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * {@link BaseTranslogReader#read(Location, int)} with a {@link Location} and an int that carries a non-negative
      * {@code batchRowIndex}.
      **/
+    @Override
     public Location add(final IndexOperationBatch.TranslogRecord batch) throws IOException {
         try (RecyclerBytesStreamOutput out = new RecyclerBytesStreamOutput(bigArrays.bytesRefRecycler())) {
             writeBatchHeaderWithSize(out, batch);
@@ -769,6 +777,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      *
      * @return {@code true} if the current generation should be rolled to a new generation
      */
+    @Override
     public boolean shouldRollGeneration() {
         final long threshold = this.indexSettings.getGenerationThresholdSize().getBytes();
         readLock.lock();
@@ -783,6 +792,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * The a {@linkplain Location} that will sort after the {@linkplain Location} returned by the last write but before any locations which
      * can be returned by the next write.
      */
+    @Override
     public Location getLastWriteLocation() {
         readLock.lock();
         try {
@@ -802,6 +812,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      *
      * @return the last synced checkpoint
      */
+    @Override
     public long getLastSyncedGlobalCheckpoint() {
         return getLastSyncedCheckpoint().globalCheckpoint;
     }
@@ -827,6 +838,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * @param toSeqNo   the upper bound of the range (inclusive)
      * @return the new snapshot
      */
+    @Override
     public Snapshot newSnapshot(long fromSeqNo, long toSeqNo) throws IOException {
         assert fromSeqNo <= toSeqNo : fromSeqNo + " > " + toSeqNo;
         assert fromSeqNo >= 0 : "from_seq_no must be non-negative " + fromSeqNo;
@@ -858,6 +870,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * {@link Index} operation. A batch record with {@code rowIndex < 0} throws. Returns
      * {@code null} if the generation is no longer available.
      */
+    @Override
     public Operation readOperation(Location location, int rowIndex) throws IOException {
         try {
             readLock.lock();
@@ -939,6 +952,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * Sync's the translog.
      */
+    @Override
     public void sync() throws IOException {
         try {
             readLock.lock();
@@ -958,6 +972,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      *  Returns <code>true</code> if an fsync is required to ensure durability of the translogs operations or it's metadata.
      */
+    @Override
     public boolean syncNeeded() {
         readLock.lock();
         try {
@@ -980,6 +995,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * Trims translog for terms of files below <code>belowTerm</code> and seq# above <code>aboveSeqNo</code>.
      * Effectively it moves max visible seq# {@link Checkpoint#trimmedAboveSeqNo} therefore {@link TranslogSnapshot} skips those operations.
      */
+    @Override
     public void trimOperations(long belowTerm, long aboveSeqNo) throws IOException {
         assert aboveSeqNo >= SequenceNumbers.NO_OPS_PERFORMED : "aboveSeqNo has to a valid sequence number";
 
@@ -1026,6 +1042,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      *
      * @return Returns <code>true</code> iff this call caused an actual sync operation otherwise <code>false</code>
      */
+    @Override
     public boolean ensureSynced(Location location, long globalCheckpoint) throws IOException {
         try {
             readLock.lock();
@@ -1077,6 +1094,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * return stats
      */
+    @Override
     public TranslogStats stats() {
         // acquire lock to make the two numbers roughly consistent (no file change half way)
         readLock.lock();
@@ -1094,11 +1112,17 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
         }
     }
 
+    @Override
+    public ByteSizeValue totalDiskSpace() throws IOException {
+        return ByteSizeValue.of(Environment.getFileStore(location).getTotalSpace(), ByteSizeUnit.BYTES);
+    }
+
     public TranslogConfig getConfig() {
         return config;
     }
 
     // public for testing
+    @Override
     public TranslogDeletionPolicy getDeletionPolicy() {
         return deletionPolicy;
     }
@@ -2038,6 +2062,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * @param seqNo the sequence number
      * @return the minimum generation for the sequence number
      */
+    @Override
     public TranslogGeneration getMinGenerationForSeqNo(final long seqNo) {
         readLock.lock();
         try {
@@ -2062,6 +2087,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      *
      * @throws IOException if an I/O exception occurred during any file operations
      */
+    @Override
     public void rollGeneration() throws IOException {
         syncBeforeRollGeneration();
         if (current.totalOperations() == 0 && primaryTermSupplier.getAsLong() == current.getPrimaryTerm()) {
@@ -2098,6 +2124,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * Trims unreferenced translog generations by asking {@link TranslogDeletionPolicy} for the minimum
      * required generation
      */
+    @Override
     public void trimUnreferencedReaders() throws IOException {
         // first check under read lock if any readers can be trimmed
         readLock.lock();
@@ -2205,6 +2232,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * Returns the current generation of this translog. This corresponds to the latest uncommitted translog generation
      */
+    @Override
     public TranslogGeneration getGeneration() {
         return new TranslogGeneration(translogUUID, currentFileGeneration());
     }
@@ -2228,6 +2256,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * e.g. disk full while flushing a new segment, this returns the root cause exception.
      * Otherwise (no tragic exception has occurred) it returns null.
      */
+    @Override
     public Exception getTragicException() {
         return tragedy.get();
     }
@@ -2268,6 +2297,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
     /**
      * Returns the translog uuid used to associate a lucene index with a translog.
      */
+    @Override
     public String getTranslogUUID() {
         return translogUUID;
     }
@@ -2276,6 +2306,7 @@ public class Translog extends AbstractIndexShardComponent implements IndexShardC
      * Returns the max seq_no of translog operations found in this translog. Since this value is calculated based on the current
      * existing readers, this value is not necessary to be the max seq_no of all operations have been stored in this translog.
      */
+    @Override
     public long getMaxSeqNo() {
         readLock.lock();
         try {
