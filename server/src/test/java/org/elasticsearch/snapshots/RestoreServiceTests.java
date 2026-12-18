@@ -44,10 +44,13 @@ import org.elasticsearch.cluster.routing.allocation.decider.MaxRetryAllocationDe
 import org.elasticsearch.cluster.service.ClusterService;
 import org.elasticsearch.common.UUIDs;
 import org.elasticsearch.common.settings.ClusterSettings;
+import org.elasticsearch.common.settings.IndexScopedSettings;
+import org.elasticsearch.common.settings.Setting;
 import org.elasticsearch.common.settings.Settings;
 import org.elasticsearch.common.util.Maps;
 import org.elasticsearch.common.util.concurrent.EsExecutors;
 import org.elasticsearch.common.util.iterable.Iterables;
+import org.elasticsearch.common.util.set.Sets;
 import org.elasticsearch.core.Assertions;
 import org.elasticsearch.core.TimeValue;
 import org.elasticsearch.core.Tuple;
@@ -2491,5 +2494,84 @@ public class RestoreServiceTests extends ESTestCase {
 
         // Does not throw, even though the index is actively being resharded.
         RestoreService.validateExistingOpenIndexForRestore(snapshot, state, ProjectId.DEFAULT, currentIndexMetadata, index, false);
+    }
+
+    private static final Setting<Boolean> UNMODIFIABLE_ON_RESTORE_SETTING = Setting.boolSetting(
+        "index.test.unmodifiable_on_restore",
+        false,
+        Setting.Property.IndexScope,
+        Setting.Property.UnmodifiableOnRestore
+    );
+
+    private static final Setting<Boolean> MODIFIABLE_SETTING = Setting.boolSetting(
+        "index.test.modifiable",
+        false,
+        Setting.Property.IndexScope
+    );
+
+    private static final IndexScopedSettings PLUGIN_INDEX_SCOPED_SETTINGS = new IndexScopedSettings(
+        Settings.EMPTY,
+        Sets.union(IndexScopedSettings.BUILT_IN_INDEX_SETTINGS, Set.of(UNMODIFIABLE_ON_RESTORE_SETTING, MODIFIABLE_SETTING))
+    );
+
+    private static IndexMetadata indexWithPluginSettings(Settings.Builder settings) {
+        return IndexMetadata.builder("index").settings(indexSettings(IndexVersion.current(), 1, 0).put(settings.build())).build();
+    }
+
+    private static IndexMetadata restoreWithSettings(IndexMetadata indexMetadata, Settings changeSettings, String... ignoreSettings) {
+        final Snapshot snapshot = new Snapshot(ProjectId.DEFAULT, "repo", new SnapshotId("snap", UUIDs.randomBase64UUID()));
+        return RestoreService.updateIndexSettings(snapshot, indexMetadata, changeSettings, ignoreSettings, PLUGIN_INDEX_SCOPED_SETTINGS);
+    }
+
+    public void testUnmodifiableOnRestoreSettingCannotBeChanged() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), true));
+        final SnapshotRestoreException e = expectThrows(
+            SnapshotRestoreException.class,
+            () -> restoreWithSettings(indexMetadata, Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), false).build())
+        );
+        assertThat(e.getMessage(), containsString("cannot modify setting [index.test.unmodifiable_on_restore] on restore"));
+    }
+
+    public void testUnmodifiableOnRestoreSettingCannotBeAdded() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(Settings.builder());
+        final SnapshotRestoreException e = expectThrows(
+            SnapshotRestoreException.class,
+            () -> restoreWithSettings(indexMetadata, Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), true).build())
+        );
+        assertThat(e.getMessage(), containsString("cannot modify setting [index.test.unmodifiable_on_restore] on restore"));
+    }
+
+    public void testUnmodifiableOnRestoreSettingCannotBeRemoved() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), true));
+        final SnapshotRestoreException e = expectThrows(
+            SnapshotRestoreException.class,
+            () -> restoreWithSettings(indexMetadata, Settings.EMPTY, UNMODIFIABLE_ON_RESTORE_SETTING.getKey())
+        );
+        assertThat(e.getMessage(), containsString("cannot remove setting [index.test.unmodifiable_on_restore] on restore"));
+
+        // A pattern removes the other settings it matches, and keeps this one
+        final IndexMetadata restored = restoreWithSettings(
+            indexWithPluginSettings(
+                Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), true).put(MODIFIABLE_SETTING.getKey(), true)
+            ),
+            Settings.EMPTY,
+            "index.test.*"
+        );
+        assertTrue(UNMODIFIABLE_ON_RESTORE_SETTING.get(restored.getSettings()));
+        assertFalse(MODIFIABLE_SETTING.exists(restored.getSettings()));
+    }
+
+    public void testOtherIndexSettingsCanBeChangedAndRemoved() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(
+            Settings.builder().put(UNMODIFIABLE_ON_RESTORE_SETTING.getKey(), true).put(MODIFIABLE_SETTING.getKey(), true)
+        );
+        final IndexMetadata changed = restoreWithSettings(
+            indexMetadata,
+            Settings.builder().put(MODIFIABLE_SETTING.getKey(), false).build()
+        );
+        assertFalse(MODIFIABLE_SETTING.get(changed.getSettings()));
+        assertTrue(UNMODIFIABLE_ON_RESTORE_SETTING.get(changed.getSettings()));
+        final IndexMetadata removed = restoreWithSettings(indexMetadata, Settings.EMPTY, MODIFIABLE_SETTING.getKey());
+        assertFalse(MODIFIABLE_SETTING.exists(removed.getSettings()));
     }
 }

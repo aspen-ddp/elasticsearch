@@ -63,6 +63,7 @@ import org.elasticsearch.common.logging.HeaderWarning;
 import org.elasticsearch.common.lucene.Lucene;
 import org.elasticsearch.common.regex.Regex;
 import org.elasticsearch.common.settings.ClusterSettings;
+import org.elasticsearch.common.settings.IndexScopedSettings;
 import org.elasticsearch.common.settings.Setting;
 import org.elasticsearch.common.settings.Settings;
 import org.elasticsearch.common.util.Maps;
@@ -111,6 +112,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -2246,14 +2248,21 @@ public final class RestoreService implements ClusterStateApplier {
 
     /**
      * Optionally updates index settings in indexMetadata by removing settings listed in ignoreSettings and
-     * merging them with settings in changeSettings.
+     * merging them with settings in changeSettings. Settings a restore must keep as the snapshot has them, the built-in ones and
+     * those {@link Setting.Property#UnmodifiableOnRestore} among {@code indexScopedSettings}, can be neither changed nor removed.
      */
-    private static IndexMetadata updateIndexSettings(
+    // package-private for testing
+    static IndexMetadata updateIndexSettings(
         Snapshot snapshot,
         IndexMetadata indexMetadata,
         Settings changeSettings,
-        String[] ignoreSettings
+        String[] ignoreSettings,
+        IndexScopedSettings indexScopedSettings
     ) {
+        final Predicate<String> unmodifiableOnRestore = key -> {
+            final Setting<?> setting = indexScopedSettings.get(key);
+            return setting != null && setting.getProperties().contains(Setting.Property.UnmodifiableOnRestore);
+        };
         final Settings settings = indexMetadata.getSettings();
         Settings normalizedChangeSettings = Settings.builder()
             .put(changeSettings)
@@ -2290,7 +2299,7 @@ public final class RestoreService implements ClusterStateApplier {
         List<String> simpleMatchPatterns = new ArrayList<>();
         for (String ignoredSetting : ignoreSettings) {
             if (Regex.isSimpleMatchPattern(ignoredSetting) == false) {
-                if (UNREMOVABLE_SETTINGS.contains(ignoredSetting)) {
+                if (UNREMOVABLE_SETTINGS.contains(ignoredSetting) || unmodifiableOnRestore.test(ignoredSetting)) {
                     throw new SnapshotRestoreException(snapshot, "cannot remove setting [" + ignoredSetting + "] on restore");
                 } else {
                     keyFilters.add(ignoredSetting);
@@ -2300,7 +2309,7 @@ public final class RestoreService implements ClusterStateApplier {
             }
         }
         Settings.Builder settingsBuilder = Settings.builder().put(settings.filter(k -> {
-            if (UNREMOVABLE_SETTINGS.contains(k) == false) {
+            if (UNREMOVABLE_SETTINGS.contains(k) == false && unmodifiableOnRestore.test(k) == false) {
                 for (String filterKey : keyFilters) {
                     if (k.equals(filterKey)) {
                         return false;
@@ -2314,7 +2323,7 @@ public final class RestoreService implements ClusterStateApplier {
             }
             return true;
         })).put(normalizedChangeSettings.filter(k -> {
-            if (UNMODIFIABLE_SETTINGS.contains(k)) {
+            if (UNMODIFIABLE_SETTINGS.contains(k) || unmodifiableOnRestore.test(k)) {
                 throw new SnapshotRestoreException(snapshot, "cannot modify setting [" + k + "] on restore");
             } else {
                 return true;
@@ -2536,7 +2545,8 @@ public final class RestoreService implements ClusterStateApplier {
                     snapshot,
                     originalIndexMetadata,
                     request.indexSettings(),
-                    request.ignoreIndexSettings()
+                    request.ignoreIndexSettings(),
+                    indicesService.getIndexScopedSettings()
                 );
                 if (snapshotIndexMetadata.getCompatibilityVersion().isLegacyIndexVersion()) {
                     // adapt index metadata so that it can be understood by current version

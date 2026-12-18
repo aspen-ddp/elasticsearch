@@ -143,6 +143,15 @@ public class Setting<T> implements ToXContentObject {
         NotCopyableOnResize,
 
         /**
+         * Mark this index-level setting as not modifiable or removable when an index is restored from a snapshot: a restore request
+         * that changes it through its index settings, or removes it through its ignored index settings, is refused, as for the index
+         * settings a restore can never change (such as the number of shards). For a setting whose value decides how the index's data
+         * is stored, so that the snapshot's value must hold for the restored index. This property can only be applied to settings that
+         * also have {@link Property#IndexScope}.
+         */
+        UnmodifiableOnRestore,
+
+        /**
          * Indicates an index-level setting that is managed internally. Such a setting can only be added to an index on index creation but
          * can not be updated via the update API.
          */
@@ -238,6 +247,7 @@ public class Setting<T> implements ToXContentObject {
                 throw new IllegalArgumentException("setting [" + key + "] must be at most one of [" + DEPRECATED_PROPERTIES + "]");
             }
             checkPropertyRequiresIndexScope(propertiesAsSet, Property.NotCopyableOnResize);
+            checkPropertyRequiresIndexScope(propertiesAsSet, Property.UnmodifiableOnRestore);
             checkPropertyRequiresIndexScope(propertiesAsSet, Property.InternalIndex);
             checkPropertyRequiresIndexScope(propertiesAsSet, Property.PrivateIndex);
             checkPropertyRequiresIndexScope(propertiesAsSet, Property.IndexSettingDeprecatedInV7AndRemovedInV8);
