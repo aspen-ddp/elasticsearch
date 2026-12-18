@@ -54,7 +54,7 @@ public class PostWriteRefresh {
                 public void onResponse(Boolean forced) {
                     if (location != null && indexShard.routingEntry().isSearchable() == false) {
                         refreshUnpromotables(indexShard, location, listener, forced, postWriteRefreshTimeout);
-                    } else if (location != null && indexShard.getReplicationGroup().getRoutingTable().unpromotableShards().size() > 0) {
+                    } else if (location != null && hasUnpromotableShards(indexShard)) {
                         // A searchable primary has already refreshed here, but a role strategy can still give it unpromotable
                         // (e.g. search-only) copies, which only hear of new data through this request.
                         refreshUnpromotablesOfSearchablePrimary(indexShard, listener, forced, postWriteRefreshTimeout);
@@ -106,6 +106,18 @@ public class PostWriteRefresh {
     }
 
     /**
+     * Whether the shard's replication group has unpromotable copies. A shard that can no longer report its replication group (it
+     * closed while the write waited for its refresh) has none to notify: the write completes as it would without them.
+     */
+    private static boolean hasUnpromotableShards(IndexShard indexShard) {
+        try {
+            return indexShard.getReplicationGroup().getRoutingTable().unpromotableShards().isEmpty() == false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
      * Notifies the unpromotable copies of a searchable primary once its wait_for refresh has happened, with the generation of the
      * commit its current reader is open on, as {@link WriteRequest.RefreshPolicy#IMMEDIATE} does through its refresh result.
      */
@@ -128,6 +140,9 @@ public class PostWriteRefresh {
                 .stashWithOrigin(POST_WRITE_REFRESH_ORIGIN)
         ) {
             sendUnpromotableRequests(indexShard, generation, forced, listener, postWriteRefreshTimeout);
+        } catch (Exception e) {
+            // the shard can close before the request is built; the listener must still complete
+            listener.onFailure(e);
         }
     }
 

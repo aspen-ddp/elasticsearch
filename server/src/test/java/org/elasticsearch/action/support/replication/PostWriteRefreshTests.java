@@ -43,10 +43,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.stream.Collectors;
 
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.equalTo;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -55,6 +57,7 @@ public class PostWriteRefreshTests extends IndexShardTestCase {
 
     private final TimeValue postWriteRefreshTimeout = TimeValue.timeValueSeconds(30);
     private final AtomicBoolean unpromotableRefreshRequestReceived = new AtomicBoolean(false);
+    private final AtomicReference<UnpromotableShardRefreshRequest> unpromotableRefreshRequest = new AtomicReference<>();
     private TransportService transportService;
 
     @Before
@@ -73,6 +76,7 @@ public class PostWriteRefreshTests extends IndexShardTestCase {
             UnpromotableShardRefreshRequest::new,
             (request, channel, task) -> {
                 unpromotableRefreshRequestReceived.set(true);
+                unpromotableRefreshRequest.set(request);
                 channel.sendResponse(ActionResponse.Empty.INSTANCE);
             }
         );
@@ -220,11 +224,88 @@ public class PostWriteRefreshTests extends IndexShardTestCase {
             );
             Releasable releasable = simulateScheduledRefresh(primary, false);
             f.actionGet();
-            assertTrue(unpromotableRefreshRequestReceived.get());
-            assertEngineContainsIdNoRefresh(primary, id);
             releasable.close();
+            assertTrue(unpromotableRefreshRequestReceived.get());
+            UnpromotableShardRefreshRequest sent = unpromotableRefreshRequest.get();
+            assertThat(sent.getPrimaryTerm(), equalTo(primary.getOperationPrimaryTerm()));
+            final long readerGeneration;
+            try (Engine.Searcher searcher = primary.acquireSearcher("test")) {
+                readerGeneration = searcher.getDirectoryReader().getIndexCommit().getGeneration();
+            }
+            assertThat(sent.getSegmentGeneration(), equalTo(readerGeneration));
+            assertEngineContainsIdNoRefresh(primary, id);
         } finally {
             closeShards(primary, primary);
+        }
+    }
+
+    /**
+     * A shard closed while a wait_for write is pending completes the write's listener with {@code false}, as before unpromotable
+     * copies of searchable primaries were considered, rather than leaving it pending.
+     */
+    public void testWaitUntilCompletesWhenShardClosesWhilePending() throws Exception {
+        final IndexShard primary = newShard(true);
+        recoverShardFromStore(primary);
+        boolean closed = false;
+        try {
+            Engine.IndexResult result = indexDoc(primary, "_doc", "0");
+            PlainActionFuture<Boolean> f = new PlainActionFuture<>();
+            new PostWriteRefresh(transportService).refreshShard(
+                WriteRequest.RefreshPolicy.WAIT_UNTIL,
+                primary,
+                result.getTranslogLocation(),
+                f,
+                postWriteRefreshTimeout
+            );
+            assertFalse(f.isDone());
+            // no consistency checks: they refresh, which would fire the listener before the shard closes
+            closeShardNoCheck(primary);
+            primary.store().close();
+            closed = true;
+            assertFalse(f.get(10, TimeUnit.SECONDS));
+            assertFalse(unpromotableRefreshRequestReceived.get());
+        } finally {
+            if (closed == false) {
+                closeShards(primary);
+            }
+        }
+    }
+
+    /**
+     * A write with no translog location has nothing to wait for: it completes at once without notifying unpromotable copies.
+     */
+    public void testWaitUntilWithNullLocationAndUnpromotablesSendsNothing() throws Exception {
+        final IndexShard primary = spy(newShard(true));
+        recoverShardFromStore(primary);
+        ReplicationGroup realReplicationGroup = primary.getReplicationGroup();
+        try {
+            ReplicationGroup replicationGroup = mock(ReplicationGroup.class);
+            IndexShardRoutingTable routingTable = mock(IndexShardRoutingTable.class);
+            ShardId shardId = primary.shardId();
+            when(primary.getReplicationGroup()).thenReturn(replicationGroup).thenReturn(realReplicationGroup);
+            when(replicationGroup.getRoutingTable()).thenReturn(routingTable);
+            ShardRouting shardRouting = ShardRouting.newUnassigned(
+                shardId,
+                false,
+                RecoverySource.PeerRecoverySource.INSTANCE,
+                new UnassignedInfo(UnassignedInfo.Reason.INDEX_CREATED, "message"),
+                ShardRouting.Role.SEARCH_ONLY,
+                RecoveryPriority.UNASSIGNED_EXPECTED
+            );
+            when(routingTable.unpromotableShards()).thenReturn(List.of(shardRouting));
+            when(routingTable.shardId()).thenReturn(shardId);
+            PlainActionFuture<Boolean> f = new PlainActionFuture<>();
+            new PostWriteRefresh(transportService).refreshShard(
+                WriteRequest.RefreshPolicy.WAIT_UNTIL,
+                primary,
+                null,
+                f,
+                postWriteRefreshTimeout
+            );
+            assertFalse(f.get(10, TimeUnit.SECONDS));
+            assertFalse(unpromotableRefreshRequestReceived.get());
+        } finally {
+            closeShards(primary);
         }
     }
 
