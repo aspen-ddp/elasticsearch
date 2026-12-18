@@ -981,6 +981,31 @@ public class IndicesServiceTests extends ESSingleNodeTestCase {
         IndicesService.validateTranslogProvider(Settings.EMPTY, indexSettings, LocalTranslogProvider.INSTANCE);
     }
 
+    /**
+     * Creating an index runs the refusal: a searchable snapshot index given a plugin's translog provider is refused when its index
+     * service is created.
+     */
+    public void testTranslogProviderRefusedOnIndexCreation() {
+        final Index index = new Index("snapshot-with-provider", UUIDs.randomBase64UUID());
+        final Settings settings = Settings.builder()
+            .put(IndexMetadata.SETTING_VERSION_CREATED, IndexVersion.current())
+            .put(SETTING_INDEX_UUID, index.getUUID())
+            .put(IndexModule.INDEX_STORE_TYPE_SETTING.getKey(), SearchableSnapshotsSettings.SEARCHABLE_SNAPSHOT_STORE_TYPE)
+            .put(FooEnginePlugin.FOO_TRANSLOG_SETTING.getKey(), true)
+            .build();
+        final IndexMetadata indexMetadata = new IndexMetadata.Builder(index.getName()).settings(settings)
+            .numberOfShards(1)
+            .numberOfReplicas(0)
+            .build();
+
+        final IndicesService indicesService = getIndicesService();
+        final IllegalArgumentException e = expectThrows(
+            IllegalArgumentException.class,
+            () -> indicesService.createIndex(indexMetadata, Collections.emptyList(), false)
+        );
+        assertThat(e.getMessage(), containsString("whose shards have no translog"));
+    }
+
     public void testBuildAliasFilter() {
         var indicesService = getIndicesService();
         final ProjectId projectId = randomProjectIdOrDefault();
