@@ -352,12 +352,13 @@ public class MockNode extends Node {
     }
 
     private static Environment prepareEnvironment(final Settings settings, final Path configPath) {
-        return InternalSettingsPreparer.prepareEnvironment(
-            Settings.builder().put(TransportSettings.PORT.getKey(), ESTestCase.getPortRange()).put(settings).build(),
-            Collections.emptyMap(),
-            configPath,
-            () -> "mock_ node"
-        );
+        // The default port range is only needed when the settings give no transport port. Computing it loads ESTestCase,
+        // whose static initialization expects the randomized runner, so a node with a port set does not ask for it: this
+        // lets a test harness outside ESTestCase (another language's test framework, say) start MockNodes with set ports
+        final Settings withPort = TransportSettings.PORT.exists(settings)
+            ? settings
+            : Settings.builder().put(TransportSettings.PORT.getKey(), ESTestCase.getPortRange()).put(settings).build();
+        return InternalSettingsPreparer.prepareEnvironment(withPort, Collections.emptyMap(), configPath, () -> "mock_ node");
     }
 
     @Override

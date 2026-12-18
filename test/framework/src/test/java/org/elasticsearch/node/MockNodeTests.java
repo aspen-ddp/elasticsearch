@@ -18,6 +18,7 @@ import org.elasticsearch.search.MockSearchService;
 import org.elasticsearch.search.SearchService;
 import org.elasticsearch.test.ESTestCase;
 import org.elasticsearch.test.MockHttpTransport;
+import org.elasticsearch.transport.TransportSettings;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -58,5 +59,28 @@ public class MockNodeTests extends ESTestCase {
                 assertSame(searchService.getClass(), SearchService.class);
             }
         }
+    }
+
+    public void testKeepsTransportPortFromSettings() throws IOException {
+        final String port = Integer.toString(between(10000, 20000));
+        try (MockNode node = new MockNode(mockNodeSettings().put(TransportSettings.PORT.getKey(), port).build(), mockNodePlugins())) {
+            assertEquals(port, node.settings().get(TransportSettings.PORT.getKey()));
+        }
+    }
+
+    public void testDefaultsTransportPortToTestRange() throws IOException {
+        try (MockNode node = new MockNode(mockNodeSettings().build(), mockNodePlugins())) {
+            assertEquals(getPortRange(), node.settings().get(TransportSettings.PORT.getKey()));
+        }
+    }
+
+    private Settings.Builder mockNodeSettings() {
+        return Settings.builder()
+            .put(Environment.PATH_HOME_SETTING.getKey(), createTempDir())
+            .put("transport.type", getTestTransportType());
+    }
+
+    private List<Class<? extends Plugin>> mockNodePlugins() {
+        return List.of(getTestTransportPlugin(), MockHttpTransport.TestPlugin.class);
     }
 }
