@@ -36,7 +36,8 @@ public interface EnginePlugin {
      * When an index is created this method is invoked for each engine plugin, so a plugin can keep the index's translog somewhere
      * other than local files. A plugin that does not should return {@link Optional#empty()}, and the shards use the
      * {@link org.elasticsearch.index.translog.LocalTranslogProvider}. If multiple plugins return a provider for a given index the
-     * index will not be created and an {@link IllegalStateException} will be thrown during index creation.
+     * index will not be created and an {@link IllegalStateException} will be thrown during index creation. This method is new and
+     * may change.
      *
      * @return an optional translog provider
      */

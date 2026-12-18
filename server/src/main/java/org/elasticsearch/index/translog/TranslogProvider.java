@@ -21,6 +21,8 @@ import java.util.function.LongSupplier;
  * {@link EngineConfig}, so a plugin (see {@link org.elasticsearch.plugins.EnginePlugin#getTranslogProvider}) can keep the translog
  * somewhere other than local files, such as beside the shard's data in the store. {@link LocalTranslogProvider} keeps it in local
  * files, as Elasticsearch always has.
+ * <p>
+ * This interface is new and may change.
  */
 public interface TranslogProvider {
 

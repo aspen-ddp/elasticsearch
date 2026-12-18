@@ -18,6 +18,8 @@ import java.io.IOException;
  * The translog as an engine writes and reads it. {@link Translog} keeps it in local files; a plugin may keep it
  * elsewhere, which is why the engine depends on this interface and not on the class. A {@link Translog.Location} is opaque to the engine except for its ordering and its generation: locations
  * from one translog compare in write order, and generations only grow.
+ * <p>
+ * This interface is new and may change.
  */
 public interface EngineTranslog extends Closeable {
 
