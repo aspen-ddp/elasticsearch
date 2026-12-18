@@ -1347,7 +1347,8 @@ class NodeConstruction {
             pluginsService.loadSingletonServiceProvider(IndexMetadataRestoreTransformer.class, NoOpRestoreTransformer::getInstance),
             featureService,
             pluginsService.loadSingletonServiceProvider(RestoreProjectCustomUpdater.class, () -> RestoreProjectCustomUpdater.NOOP),
-            restoreMetrics
+            restoreMetrics,
+            pluginsService.filterPlugins(ClusterPlugin.class).flatMap(p -> p.getRestoredIndexMetadataValidators().stream()).toList()
         );
 
         DiscoveryModule discoveryModule = createDiscoveryModule(

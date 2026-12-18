@@ -99,6 +99,7 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.mockito.ArgumentMatchers.any;
@@ -1395,7 +1396,8 @@ public class RestoreServiceTests extends ESTestCase {
             IndexMetadataRestoreTransformer.NoOpRestoreTransformer.getInstance(),
             mock(FeatureService.class),
             customUpdater,
-            restoreMetrics
+            restoreMetrics,
+            List.of()
         );
     }
 
@@ -2460,7 +2462,8 @@ public class RestoreServiceTests extends ESTestCase {
                 IndexMetadataRestoreTransformer.NoOpRestoreTransformer.getInstance(),
                 featureService,
                 RestoreProjectCustomUpdater.NOOP,
-                restoreMetrics
+                restoreMetrics,
+                List.of()
             );
 
             final Snapshot snapshot = new Snapshot(ProjectId.DEFAULT, "test-repo", new SnapshotId("test-snap", randomUUID()));
@@ -2521,6 +2524,67 @@ public class RestoreServiceTests extends ESTestCase {
     private static IndexMetadata restoreWithSettings(IndexMetadata indexMetadata, Settings changeSettings, String... ignoreSettings) {
         final Snapshot snapshot = new Snapshot(ProjectId.DEFAULT, "repo", new SnapshotId("snap", UUIDs.randomBase64UUID()));
         return RestoreService.updateIndexSettings(snapshot, indexMetadata, changeSettings, ignoreSettings, PLUGIN_INDEX_SCOPED_SETTINGS);
+    }
+
+    private static final Snapshot VALIDATED_SNAPSHOT = new Snapshot(ProjectId.DEFAULT, "repo", new SnapshotId("snap", "uuid"));
+
+    public void testValidateRestoredIndexMetadataWithoutValidators() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(Settings.builder());
+        RestoreService.validateRestoredIndexMetadata(VALIDATED_SNAPSHOT, List.of(), indexMetadata, indexMetadata);
+    }
+
+    public void testValidateRestoredIndexMetadataAccepting() {
+        final IndexMetadata snapshotted = indexWithPluginSettings(Settings.builder().put(MODIFIABLE_SETTING.getKey(), true));
+        final IndexMetadata restored = restoreWithSettings(snapshotted, Settings.builder().put(MODIFIABLE_SETTING.getKey(), false).build());
+        final List<Tuple<IndexMetadata, IndexMetadata>> seen = new ArrayList<>();
+        RestoreService.validateRestoredIndexMetadata(
+            VALIDATED_SNAPSHOT,
+            List.of((snapshot, snapshotIndexMetadata, restoredIndexMetadata) -> {
+                assertThat(snapshot, equalTo(VALIDATED_SNAPSHOT));
+                seen.add(new Tuple<>(snapshotIndexMetadata, restoredIndexMetadata));
+            }),
+            snapshotted,
+            restored
+        );
+        assertThat(seen.size(), equalTo(1));
+        assertTrue(MODIFIABLE_SETTING.get(seen.get(0).v1().getSettings()));
+        assertFalse(MODIFIABLE_SETTING.get(seen.get(0).v2().getSettings()));
+    }
+
+    public void testValidateRestoredIndexMetadataRefusing() {
+        final IndexMetadata indexMetadata = indexWithPluginSettings(Settings.builder());
+        final RestoredIndexMetadataValidator accepting = (snapshot, snapshotIndexMetadata, restoredIndexMetadata) -> {};
+        final RestoredIndexMetadataValidator refusing = (snapshot, snapshotIndexMetadata, restoredIndexMetadata) -> {
+            throw new IllegalArgumentException("the store cannot change");
+        };
+        final SnapshotRestoreException e = expectThrows(
+            SnapshotRestoreException.class,
+            () -> RestoreService.validateRestoredIndexMetadata(
+                VALIDATED_SNAPSHOT,
+                List.of(accepting, refusing),
+                indexMetadata,
+                indexMetadata
+            )
+        );
+        assertThat(e.getMessage(), containsString("cannot restore index [index]: the store cannot change"));
+        assertThat(e.getCause(), instanceOf(IllegalArgumentException.class));
+
+        // A validator's own SnapshotRestoreException is passed on as it is
+        final SnapshotRestoreException own = new SnapshotRestoreException(VALIDATED_SNAPSHOT, "refused as is");
+        assertSame(
+            own,
+            expectThrows(
+                SnapshotRestoreException.class,
+                () -> RestoreService.validateRestoredIndexMetadata(
+                    VALIDATED_SNAPSHOT,
+                    List.of((snapshot, snapshotIndexMetadata, restoredIndexMetadata) -> {
+                        throw own;
+                    }),
+                    indexMetadata,
+                    indexMetadata
+                )
+            )
+        );
     }
 
     public void testUnmodifiableOnRestoreSettingCannotBeChanged() {

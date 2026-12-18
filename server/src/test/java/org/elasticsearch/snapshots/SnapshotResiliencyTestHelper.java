@@ -1061,7 +1061,8 @@ public class SnapshotResiliencyTestHelper {
                     IndexMetadataRestoreTransformer.NoOpRestoreTransformer.getInstance(),
                     featureService,
                     RestoreProjectCustomUpdater.NOOP,
-                    RestoreMetrics.NOOP
+                    RestoreMetrics.NOOP,
+                    List.of()
                 );
                 actions.put(
                     TransportPutMappingAction.TYPE,

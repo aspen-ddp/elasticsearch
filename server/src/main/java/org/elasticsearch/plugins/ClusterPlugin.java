@@ -21,6 +21,7 @@ import org.elasticsearch.cluster.routing.allocation.allocator.ShardsAllocator;
 import org.elasticsearch.cluster.routing.allocation.decider.AllocationDecider;
 import org.elasticsearch.common.settings.ClusterSettings;
 import org.elasticsearch.common.settings.Settings;
+import org.elasticsearch.snapshots.RestoredIndexMetadataValidator;
 import org.elasticsearch.threadpool.ThreadPool;
 
 import java.util.Collection;
@@ -95,6 +96,14 @@ public interface ClusterPlugin {
      * must be created in a state that can queue (or drop and count) events until those services become available.
      */
     default Collection<ShardMovementListener> getShardMovementListeners() {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Return validators that may refuse a snapshot restore, index by index, before it changes the cluster state: for a plugin
+     * whose indices would fail if restored with some changed setting. Validators from all plugins check every restored index.
+     */
+    default Collection<RestoredIndexMetadataValidator> getRestoredIndexMetadataValidators() {
         return Collections.emptyList();
     }
 

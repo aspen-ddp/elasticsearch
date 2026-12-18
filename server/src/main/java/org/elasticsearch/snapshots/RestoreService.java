@@ -224,6 +224,8 @@ public final class RestoreService implements ClusterStateApplier {
 
     private final IndexMetadataRestoreTransformer indexMetadataRestoreTransformer;
 
+    private final List<RestoredIndexMetadataValidator> restoredIndexMetadataValidators;
+
     private final FeatureService featureService;
 
     private volatile boolean refreshRepositoryUuidOnRestore;
@@ -247,8 +249,10 @@ public final class RestoreService implements ClusterStateApplier {
         IndexMetadataRestoreTransformer indexMetadataRestoreTransformer,
         FeatureService featureService,
         RestoreProjectCustomUpdater restoreProjectCustomUpdater,
-        RestoreMetrics restoreMetrics
+        RestoreMetrics restoreMetrics,
+        List<RestoredIndexMetadataValidator> restoredIndexMetadataValidators
     ) {
+        this.restoredIndexMetadataValidators = List.copyOf(restoredIndexMetadataValidators);
         this.clusterService = clusterService;
         this.repositoriesService = repositoriesService;
         this.allocationService = allocationService;
@@ -2247,6 +2251,33 @@ public final class RestoreService implements ClusterStateApplier {
     }
 
     /**
+     * Calls every {@link RestoredIndexMetadataValidator} on an index about to be restored. A {@link SnapshotRestoreException} a
+     * validator throws is passed on as it is; any other exception becomes one naming the index, with the exception's message
+     * as the reason.
+     */
+    // package-private for testing
+    static void validateRestoredIndexMetadata(
+        Snapshot snapshot,
+        List<RestoredIndexMetadataValidator> validators,
+        IndexMetadata snapshotIndexMetadata,
+        IndexMetadata restoredIndexMetadata
+    ) {
+        for (RestoredIndexMetadataValidator validator : validators) {
+            try {
+                validator.validate(snapshot, snapshotIndexMetadata, restoredIndexMetadata);
+            } catch (SnapshotRestoreException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                throw new SnapshotRestoreException(
+                    snapshot,
+                    "cannot restore index [" + snapshotIndexMetadata.getIndex().getName() + "]: " + e.getMessage(),
+                    e
+                );
+            }
+        }
+    }
+
+    /**
      * Optionally updates index settings in indexMetadata by removing settings listed in ignoreSettings and
      * merging them with settings in changeSettings. Settings a restore must keep as the snapshot has them, the built-in ones and
      * those {@link Setting.Property#UnmodifiableOnRestore} among {@code indexScopedSettings}, can be neither changed nor removed.
@@ -2561,6 +2592,7 @@ public final class RestoreService implements ClusterStateApplier {
                 } catch (Exception ex) {
                     throw new SnapshotRestoreException(snapshot, "cannot restore index [" + index + "] because it cannot be upgraded", ex);
                 }
+                validateRestoredIndexMetadata(snapshot, restoredIndexMetadataValidators, originalIndexMetadata, snapshotIndexMetadata);
                 final String renamedIndexName = indexEntry.getKey();
                 final IndexMetadata currentIndexMetadata = currentState.metadata().getProject(projectId).index(renamedIndexName);
                 final SnapshotRecoverySource recoverySource = new SnapshotRecoverySource(
