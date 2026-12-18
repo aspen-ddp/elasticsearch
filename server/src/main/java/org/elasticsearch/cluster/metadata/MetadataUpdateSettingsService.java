@@ -311,7 +311,8 @@ public class MetadataUpdateSettingsService {
                     routingTableBuilder.updateNumberOfReplicas(
                         updatedNumberOfReplicas,
                         actualIndices,
-                        currentMetadata.nodeShutdowns()::isNodeRemovedWithoutReplacement
+                        currentMetadata.nodeShutdowns()::isNodeRemovedWithoutReplacement,
+                        currentProject::index
                     );
                     metadataBuilder.updateNumberOfReplicas(updatedNumberOfReplicas, actualIndices);
                     logger.info("updating number_of_replicas to [{}] for indices {}", updatedNumberOfReplicas, actualIndices);

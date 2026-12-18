@@ -19,6 +19,7 @@ import org.elasticsearch.cluster.metadata.IndexMetadata;
 import org.elasticsearch.cluster.metadata.IndexReshardingMetadata;
 import org.elasticsearch.cluster.metadata.Metadata;
 import org.elasticsearch.cluster.metadata.MetadataIndexStateService;
+import org.elasticsearch.cluster.metadata.ProjectId;
 import org.elasticsearch.cluster.metadata.ProjectMetadata;
 import org.elasticsearch.cluster.node.DiscoveryNodes;
 import org.elasticsearch.cluster.node.DiscoveryNodes.Builder;
@@ -26,6 +27,7 @@ import org.elasticsearch.cluster.routing.allocation.AllocationService;
 import org.elasticsearch.common.Randomness;
 import org.elasticsearch.common.UUIDs;
 import org.elasticsearch.common.settings.Settings;
+import org.elasticsearch.core.Predicates;
 import org.elasticsearch.index.Index;
 import org.elasticsearch.index.IndexNotFoundException;
 import org.elasticsearch.index.IndexVersion;
@@ -292,6 +294,33 @@ public class RoutingTableTests extends ESAllocationTestCase {
             clusterState.routingTable().allShards(new String[] { TEST_INDEX_1, "not_exists" });
         } catch (IndexNotFoundException e) {
             fail("Calling with non-existing index should be ignored at the moment");
+        }
+    }
+
+    public void testUpdateNumberOfReplicasUsesIndexMetadata() {
+        final ProjectMetadata project = ProjectMetadata.builder(ProjectId.DEFAULT)
+            .put(IndexRoutingTableTests.indexMetadata("special", between(1, 3), 0), false)
+            .put(IndexRoutingTableTests.indexMetadata("plain", between(1, 3), 0), false)
+            .build();
+        final ShardRoutingRoleStrategy strategy = IndexRoutingTableTests.SPECIAL_INDEX_SEARCH_ONLY_REPLICAS;
+        final RoutingTable before = RoutingTable.builder(strategy)
+            .addAsNew(project.index("special"))
+            .addAsNew(project.index("plain"))
+            .build();
+        final RoutingTable after = RoutingTable.builder(strategy, before)
+            .updateNumberOfReplicas(2, new String[] { "special", "plain" }, Predicates.never(), project::index)
+            .build();
+        for (String name : List.of("special", "plain")) {
+            final ShardRouting.Role replicaRole = name.equals("special") ? ShardRouting.Role.SEARCH_ONLY : ShardRouting.Role.DEFAULT;
+            final IndexRoutingTable table = after.index(name);
+            for (int shard = 0; shard < table.size(); shard++) {
+                final IndexShardRoutingTable shardTable = table.shard(shard);
+                assertThat(shardTable.size(), equalTo(3));
+                assertThat(shardTable.primaryShard().role(), equalTo(ShardRouting.Role.DEFAULT));
+                for (ShardRouting replica : shardTable.replicaShards()) {
+                    assertThat(replica.toString(), replica.role(), equalTo(replicaRole));
+                }
+            }
         }
     }
 

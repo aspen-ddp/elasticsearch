@@ -9,6 +9,8 @@
 
 package org.elasticsearch.cluster.routing;
 
+import org.elasticsearch.cluster.metadata.IndexMetadata;
+
 public interface ShardRoutingRoleStrategy {
 
     /**
@@ -28,6 +30,39 @@ public interface ShardRoutingRoleStrategy {
      */
     default ShardRouting.Role newRestoredRole(int copyIndex) {
         return newEmptyRole(copyIndex);
+    }
+
+    /**
+     * As {@link #newEmptyRole(int)}, but for a copy of a shard of the given index. This exists so that a strategy can give one index's
+     * copies different roles from another's, as a plugin that stores some indices' data only once must (their replicas search the shared
+     * data instead of holding a copy). Shard creation that knows the index calls this form; a strategy that overrides it must still
+     * answer {@link #newEmptyRole(int)} the same way for every index it does not single out, since callers without the index use that.
+     * The default delegates to {@link #newEmptyRole(int)}. This method is not a stable API and may change.
+     */
+    default ShardRouting.Role newEmptyRole(int copyIndex, IndexMetadata indexMetadata) {
+        return newEmptyRole(copyIndex);
+    }
+
+    /**
+     * As {@link #newReplicaRole()}, but for a new replica of a shard of the given index. This exists so that a strategy can give one
+     * index's copies different roles from another's, as a plugin that stores some indices' data only once must. Shard creation that
+     * knows the index calls this form; a strategy that overrides it must still answer {@link #newReplicaRole()} the same way for every
+     * index it does not single out, since callers without the index use that. The default delegates to {@link #newReplicaRole()}. This
+     * method is not a stable API and may change.
+     */
+    default ShardRouting.Role newReplicaRole(IndexMetadata indexMetadata) {
+        return newReplicaRole();
+    }
+
+    /**
+     * As {@link #newRestoredRole(int)}, but for a copy of a shard of the given index being restored from snapshot. This exists so that a
+     * strategy can give one index's copies different roles from another's, as a plugin that stores some indices' data only once must.
+     * Shard creation that knows the index calls this form; a strategy that overrides it must still answer {@link #newRestoredRole(int)}
+     * the same way for every index it does not single out, since callers without the index use that. The default delegates to
+     * {@link #newRestoredRole(int)}. This method is not a stable API and may change.
+     */
+    default ShardRouting.Role newRestoredRole(int copyIndex, IndexMetadata indexMetadata) {
+        return newRestoredRole(copyIndex);
     }
 
     /**

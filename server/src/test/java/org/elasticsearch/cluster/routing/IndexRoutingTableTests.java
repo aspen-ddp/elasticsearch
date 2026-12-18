@@ -10,15 +10,105 @@
 package org.elasticsearch.cluster.routing;
 
 import org.elasticsearch.cluster.metadata.IndexMetadata;
+import org.elasticsearch.cluster.routing.RecoverySource.SnapshotRecoverySource;
 import org.elasticsearch.common.UUIDs;
 import org.elasticsearch.index.Index;
 import org.elasticsearch.index.IndexVersion;
 import org.elasticsearch.index.shard.ShardId;
+import org.elasticsearch.repositories.IndexId;
+import org.elasticsearch.snapshots.Snapshot;
+import org.elasticsearch.snapshots.SnapshotId;
 import org.elasticsearch.test.ESTestCase;
 
 import java.util.List;
+import java.util.Set;
 
 public class IndexRoutingTableTests extends ESTestCase {
+
+    /**
+     * A strategy that singles out the index named {@code "special"}: its replicas are {@link ShardRouting.Role#SEARCH_ONLY}. Every
+     * other index gets {@link ShardRouting.Role#DEFAULT} copies, through the plain methods, as a strategy must for indices it does not
+     * single out.
+     */
+    static final ShardRoutingRoleStrategy SPECIAL_INDEX_SEARCH_ONLY_REPLICAS = new ShardRoutingRoleStrategy() {
+        @Override
+        public ShardRouting.Role newEmptyRole(int copyIndex) {
+            return ShardRouting.Role.DEFAULT;
+        }
+
+        @Override
+        public ShardRouting.Role newReplicaRole() {
+            return ShardRouting.Role.DEFAULT;
+        }
+
+        @Override
+        public ShardRouting.Role newEmptyRole(int copyIndex, IndexMetadata indexMetadata) {
+            return isSpecial(indexMetadata) && copyIndex > 0 ? ShardRouting.Role.SEARCH_ONLY : newEmptyRole(copyIndex);
+        }
+
+        @Override
+        public ShardRouting.Role newReplicaRole(IndexMetadata indexMetadata) {
+            return isSpecial(indexMetadata) ? ShardRouting.Role.SEARCH_ONLY : newReplicaRole();
+        }
+
+        @Override
+        public ShardRouting.Role newRestoredRole(int copyIndex, IndexMetadata indexMetadata) {
+            return isSpecial(indexMetadata) && copyIndex > 0 ? ShardRouting.Role.SEARCH_ONLY : newRestoredRole(copyIndex);
+        }
+
+        private static boolean isSpecial(IndexMetadata indexMetadata) {
+            return "special".equals(indexMetadata.getIndex().getName());
+        }
+    };
+
+    static IndexMetadata indexMetadata(String name, int shards, int replicas) {
+        return IndexMetadata.builder(name)
+            .settings(
+                indexSettings(IndexVersion.current(), shards, replicas).put(IndexMetadata.SETTING_INDEX_UUID, UUIDs.randomBase64UUID())
+            )
+            .build();
+    }
+
+    public void testRolesComeFromIndexMetadataForNewIndex() {
+        final IndexMetadata special = indexMetadata("special", between(1, 3), 2);
+        assertRoles(
+            new IndexRoutingTable.Builder(SPECIAL_INDEX_SEARCH_ONLY_REPLICAS, special.getIndex()).initializeAsNew(special).build(),
+            ShardRouting.Role.SEARCH_ONLY
+        );
+        final IndexMetadata plain = indexMetadata("plain", between(1, 3), 2);
+        assertRoles(
+            new IndexRoutingTable.Builder(SPECIAL_INDEX_SEARCH_ONLY_REPLICAS, plain.getIndex()).initializeAsNew(plain).build(),
+            ShardRouting.Role.DEFAULT
+        );
+    }
+
+    public void testRolesComeFromIndexMetadataForRestore() {
+        for (String name : List.of("special", "plain")) {
+            final IndexMetadata indexMetadata = indexMetadata(name, 2, 2);
+            final SnapshotRecoverySource recoverySource = new SnapshotRecoverySource(
+                UUIDs.randomBase64UUID(),
+                new Snapshot("repo", new SnapshotId("snap", UUIDs.randomBase64UUID())),
+                IndexVersion.current(),
+                new IndexId(name, UUIDs.randomBase64UUID())
+            );
+            // shard 0 was not completely snapshotted, so it is restored as a new empty shard; shard 1 is restored from the snapshot
+            final IndexRoutingTable table = new IndexRoutingTable.Builder(SPECIAL_INDEX_SEARCH_ONLY_REPLICAS, indexMetadata.getIndex())
+                .initializeAsNewRestore(indexMetadata, recoverySource, Set.of(0))
+                .build();
+            assertRoles(table, name.equals("special") ? ShardRouting.Role.SEARCH_ONLY : ShardRouting.Role.DEFAULT);
+        }
+    }
+
+    private static void assertRoles(IndexRoutingTable table, ShardRouting.Role replicaRole) {
+        for (int shard = 0; shard < table.size(); shard++) {
+            final IndexShardRoutingTable shardTable = table.shard(shard);
+            assertEquals(3, shardTable.size());
+            for (int copy = 0; copy < shardTable.size(); copy++) {
+                final ShardRouting routing = shardTable.shard(copy);
+                assertEquals(routing.toString(), routing.primary() ? ShardRouting.Role.DEFAULT : replicaRole, routing.role());
+            }
+        }
+    }
 
     public void testReadyForSearch() {
         Index index = new Index(randomIdentifier(), UUIDs.randomBase64UUID());

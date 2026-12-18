@@ -35,6 +35,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -439,7 +440,10 @@ public class RoutingTable implements Iterable<IndexRoutingTable>, Diffable<Routi
          * @param numberOfReplicas the number of replicas
          * @param indices          the indices to update the number of replicas for
          * @return the builder
+         * @deprecated new replicas get their role without the index metadata, so a {@link ShardRoutingRoleStrategy} cannot tell indices
+         * apart; use {@link #updateNumberOfReplicas(int, String[], Predicate, Function)}
          */
+        @Deprecated
         public Builder updateNumberOfReplicas(final int numberOfReplicas, final String[] indices) {
             return updateNumberOfReplicas(numberOfReplicas, indices, Predicates.never());
         }
@@ -448,8 +452,29 @@ public class RoutingTable implements Iterable<IndexRoutingTable>, Diffable<Routi
          * Update the number of replicas for the specified indices.
          *
          * @param leaving whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
+         * @deprecated new replicas get their role without the index metadata, so a {@link ShardRoutingRoleStrategy} cannot tell indices
+         * apart; use {@link #updateNumberOfReplicas(int, String[], Predicate, Function)}
          */
+        @Deprecated
         public Builder updateNumberOfReplicas(final int numberOfReplicas, final String[] indices, final Predicate<String> leaving) {
+            return updateNumberOfReplicas(numberOfReplicas, indices, leaving, index -> null);
+        }
+
+        /**
+         * Update the number of replicas for the specified indices, giving new replicas the role that
+         * {@link ShardRoutingRoleStrategy#newReplicaRole(IndexMetadata)} chooses for their index. This exists so that a strategy can give
+         * one index's replicas a different role from another's; it may change.
+         *
+         * @param leaving       whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
+         * @param indexMetadata looks up the metadata of an index by name; where it returns {@code null} new replicas get the role
+         *                      {@link ShardRoutingRoleStrategy#newReplicaRole()} chooses
+         */
+        public Builder updateNumberOfReplicas(
+            final int numberOfReplicas,
+            final String[] indices,
+            final Predicate<String> leaving,
+            final Function<String, IndexMetadata> indexMetadata
+        ) {
             if (indicesRouting == null) {
                 throw new IllegalStateException("once build is called the builder cannot be reused");
             }
@@ -467,9 +492,12 @@ public class RoutingTable implements Iterable<IndexRoutingTable>, Diffable<Routi
                     builder.addIndexShard(new IndexShardRoutingTable.Builder(indexRoutingTable.shard(i)));
                 }
                 if (currentNumberOfReplicas < numberOfReplicas) {
+                    final IndexMetadata metadata = indexMetadata.apply(index);
                     // now, add "empty" ones
                     for (int i = 0; i < (numberOfReplicas - currentNumberOfReplicas); i++) {
-                        builder.addReplica(shardRoutingRoleStrategy.newReplicaRole());
+                        builder.addReplica(
+                            metadata == null ? shardRoutingRoleStrategy.newReplicaRole() : shardRoutingRoleStrategy.newReplicaRole(metadata)
+                        );
                     }
                 } else if (currentNumberOfReplicas > numberOfReplicas) {
                     for (int i = 0; i < (currentNumberOfReplicas - numberOfReplicas); i++) {
