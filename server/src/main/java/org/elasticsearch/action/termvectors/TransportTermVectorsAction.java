@@ -20,6 +20,7 @@ import org.elasticsearch.cluster.metadata.IndexNameExpressionResolver;
 import org.elasticsearch.cluster.node.DiscoveryNode;
 import org.elasticsearch.cluster.project.ProjectResolver;
 import org.elasticsearch.cluster.routing.ShardIterator;
+import org.elasticsearch.cluster.routing.ShardRouting;
 import org.elasticsearch.cluster.service.ClusterService;
 import org.elasticsearch.common.io.stream.Writeable;
 import org.elasticsearch.index.IndexService;
@@ -128,7 +129,7 @@ public class TransportTermVectorsAction extends TransportSingleShardAction<TermV
         IndexService indexService = indicesService.indexServiceSafe(shardId.getIndex());
         IndexShard indexShard = indexService.getShard(shardId.id());
         if (request.realtime()) { // it's a realtime request which is not subject to refresh cycles
-            if (stateless) {
+            if (mustEnsureDocsSearchable(indexShard.routingEntry(), stateless)) {
                 // Ensure that the document is searchable before we execute the term vectors request.
                 //
                 // It is very important to pass the SplitShardCountSummary through here.
@@ -162,6 +163,14 @@ public class TransportTermVectorsAction extends TransportSingleShardAction<TermV
                 }
             });
         }
+    }
+
+    /**
+     * Whether a realtime request must first make the document searchable through the primary, instead of reading it locally.
+     * That is so on a copy that cannot be promoted to primary, as it has no translog to read the document from, and in stateless mode.
+     */
+    static boolean mustEnsureDocsSearchable(ShardRouting routing, boolean stateless) {
+        return stateless || routing.isPromotableToPrimary() == false;
     }
 
     @Override
