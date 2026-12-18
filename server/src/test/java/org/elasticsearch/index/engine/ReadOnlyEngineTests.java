@@ -24,6 +24,7 @@ import org.elasticsearch.index.mapper.Uid;
 import org.elasticsearch.index.seqno.SeqNoStats;
 import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.RecordingTranslogProvider;
 import org.elasticsearch.index.translog.TranslogStats;
 
 import java.io.IOException;
@@ -434,6 +435,26 @@ public class ReadOnlyEngineTests extends EngineTestCase {
                 assertThat(readOnlyEngine.getTranslogStats().getTranslogSizeInBytes(), greaterThan(0L));
                 assertThat(readOnlyEngine.getTranslogStats().getUncommittedSizeInBytes(), greaterThan(0L));
                 assertThat(readOnlyEngine.getTranslogStats().getEarliestLastModifiedAge(), greaterThanOrEqualTo(0L));
+            }
+        }
+    }
+
+    /** A read-only engine opens no translog; it reads the translog's statistics through the provider on its config. */
+    public void testTranslogStatsThroughProvider() throws IOException {
+        IOUtils.close(engine, store);
+        try (Store store = createStore()) {
+            final AtomicLong globalCheckpoint = new AtomicLong(SequenceNumbers.NO_OPS_PERFORMED);
+            final EngineConfig config = config(defaultSettings, store, createTempDir(), newMergePolicy(), globalCheckpoint::get);
+            final String translogUUID;
+            try (InternalEngine engine = createEngine(config)) {
+                translogUUID = engine.getTranslog().getTranslogUUID();
+                engine.flush(true, true);
+            }
+            final RecordingTranslogProvider provider = new RecordingTranslogProvider();
+            final EngineConfig readOnlyConfig = EngineConfig.builder(config).translogProvider(provider).build();
+            try (ReadOnlyEngine readOnlyEngine = new ReadOnlyEngine(readOnlyConfig, null, null, true, Function.identity(), true, true)) {
+                assertThat(provider.calls(), equalTo(List.of(new RecordingTranslogProvider.Call("readTranslogStats", translogUUID))));
+                assertThat(readOnlyEngine.getTranslogStats().getUncommittedOperations(), equalTo(0));
             }
         }
     }

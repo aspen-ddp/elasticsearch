@@ -73,6 +73,7 @@ import org.elasticsearch.index.snapshots.IndexShardSnapshotStatus;
 import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.translog.LocalTranslogProvider;
 import org.elasticsearch.index.translog.Translog;
+import org.elasticsearch.index.translog.TranslogProvider;
 import org.elasticsearch.indices.breaker.CircuitBreakerMetrics;
 import org.elasticsearch.indices.breaker.CircuitBreakerService;
 import org.elasticsearch.indices.breaker.HierarchyCircuitBreakerService;
@@ -189,8 +190,14 @@ public abstract class IndexShardTestCase extends ESTestCase {
         }).when(shard).close(any(), anyBoolean(), any(), any());
     }
 
+    /**
+     * The translog provider of the shards this test creates next; reset to the local one before each test.
+     */
+    protected TranslogProvider translogProvider = LocalTranslogProvider.INSTANCE;
+
     @Before
     public void setUpShardTestResources() throws Exception {
+        translogProvider = LocalTranslogProvider.INSTANCE;
         Settings settings = threadPoolSettings();
         threadPool = setUpThreadPool(settings);
         // Build the node environment on temp dirs tracked for per-test removal (see shardTempDirs) instead of
@@ -724,7 +731,7 @@ public abstract class IndexShardTestCase extends ESTestCase {
                 mapperService,
                 similarityService,
                 engineFactory,
-                LocalTranslogProvider.INSTANCE,
+                translogProvider,
                 indexEventListener,
                 indexReaderWrapper,
                 threadPool,

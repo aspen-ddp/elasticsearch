@@ -131,6 +131,7 @@ import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.StoreStats;
 import org.elasticsearch.index.store.StoreUtils;
 import org.elasticsearch.index.translog.EngineTranslog;
+import org.elasticsearch.index.translog.RecordingTranslogProvider;
 import org.elasticsearch.index.translog.TestTranslog;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogCorruptedException;
@@ -2876,6 +2877,40 @@ public class IndexShardTests extends IndexShardTestCase {
         updateRoutingEntry(newShard, ShardRoutingHelper.moveToStarted(newShard.routingEntry()));
         assertDocCount(newShard, 3);
         closeShards(newShard);
+    }
+
+    /** Store recovery writes the empty translog of a new primary, and reads its global checkpoint, through the shard's provider. */
+    public void testStoreRecoveryCreatesTranslogThroughProvider() throws IOException {
+        final RecordingTranslogProvider provider = new RecordingTranslogProvider();
+        translogProvider = provider;
+        final IndexShard shard = newStartedShard(true);
+        try {
+            final Map<String, String> userData = shard.store().readLastCommittedSegmentsInfo().getUserData();
+            final String translogUUID = userData.get(Translog.TRANSLOG_UUID_KEY);
+            assertThat(provider.calls().get(0), equalTo(new RecordingTranslogProvider.Call("createEmptyTranslog", translogUUID)));
+            final int before = provider.calls().size();
+            assertThat(shard.readGlobalCheckpointForRecovery(userData), equalTo(SequenceNumbers.NO_OPS_PERFORMED));
+            assertThat(provider.calls().size(), equalTo(before + 1));
+            assertThat(provider.calls().get(before), equalTo(new RecordingTranslogProvider.Call("readGlobalCheckpoint", translogUUID)));
+        } finally {
+            closeShards(shard);
+        }
+    }
+
+    /** A replica recovered from files bootstraps its new translog through its own provider. */
+    public void testPeerRecoveryBootstrapsTranslogThroughProvider() throws IOException {
+        final IndexShard primary = newStartedShard(true);
+        final RecordingTranslogProvider provider = new RecordingTranslogProvider();
+        translogProvider = provider;
+        final IndexShard replica = newShard(false);
+        try {
+            indexDoc(primary, "_doc", "1");
+            recoverReplica(replica, primary, true);
+            final String translogUUID = replica.store().readLastCommittedSegmentsInfo().getUserData().get(Translog.TRANSLOG_UUID_KEY);
+            assertThat(provider.calls(), hasItem(new RecordingTranslogProvider.Call("createEmptyTranslog", translogUUID)));
+        } finally {
+            closeShards(primary, replica);
+        }
     }
 
     public void testRecoverFromStore() throws IOException {

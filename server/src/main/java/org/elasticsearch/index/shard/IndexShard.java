@@ -147,6 +147,7 @@ import org.elasticsearch.index.store.Store;
 import org.elasticsearch.index.store.Store.MetadataSnapshot;
 import org.elasticsearch.index.store.StoreFileMetadata;
 import org.elasticsearch.index.store.StoreStats;
+import org.elasticsearch.index.translog.ShardTranslogContext;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.index.translog.TranslogConfig;
 import org.elasticsearch.index.translog.TranslogProvider;
@@ -1798,7 +1799,7 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
      */
     public long readGlobalCheckpointForRecovery(Map<String, String> commitUserData) throws IOException {
         if (hasTranslog()) {
-            return Translog.readGlobalCheckpoint(translogConfig.getTranslogPath(), commitUserData.get(Translog.TRANSLOG_UUID_KEY));
+            return translogProvider.readGlobalCheckpoint(translogContext(), commitUserData.get(Translog.TRANSLOG_UUID_KEY));
         }
         return Long.parseLong(commitUserData.get(SequenceNumbers.LOCAL_CHECKPOINT_KEY));
     }
@@ -4787,6 +4788,11 @@ public class IndexShard extends AbstractIndexShardComponent implements IndicesCl
     /** Where this shard keeps its translog. */
     public TranslogProvider getTranslogProvider() {
         return translogProvider;
+    }
+
+    /** What this shard's translog provider is given when no engine is open. */
+    public ShardTranslogContext translogContext() {
+        return new ShardTranslogContext(shardId, indexSettings, translogConfig, store);
     }
 
     // for tests

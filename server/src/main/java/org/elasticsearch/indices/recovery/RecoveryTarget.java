@@ -618,12 +618,8 @@ public class RecoveryTarget extends AbstractRefCounted implements RecoveryTarget
             }
             return;
         }
-        final String translogUUID = Translog.createEmptyTranslog(
-            indexShard.shardPath().resolveTranslog(),
-            globalCheckpoint,
-            indexShard.shardId(),
-            indexShard.getPendingPrimaryTerm()
-        );
+        final String translogUUID = indexShard.getTranslogProvider()
+            .createEmptyTranslog(indexShard.translogContext(), globalCheckpoint, indexShard.getPendingPrimaryTerm(), null);
         store.associateIndexWithNewTranslog(translogUUID);
     }
 }

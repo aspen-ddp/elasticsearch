@@ -26,6 +26,7 @@ import org.elasticsearch.index.seqno.ReplicationTracker;
 import org.elasticsearch.index.seqno.SequenceNumbers;
 import org.elasticsearch.index.shard.DocsStats;
 import org.elasticsearch.index.store.Store;
+import org.elasticsearch.index.translog.RecordingTranslogProvider;
 import org.elasticsearch.index.translog.Translog;
 import org.elasticsearch.test.IndexSettingsModule;
 
@@ -33,6 +34,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.elasticsearch.cluster.routing.TestShardRouting.shardRoutingBuilder;
@@ -196,5 +198,45 @@ public class NoOpEngineTests extends EngineTestCase {
         assertThat(noOpEngine.getTranslogStats().getTranslogSizeInBytes(), equalTo((long) Translog.DEFAULT_HEADER_SIZE_IN_BYTES));
         snapshot.close();
         noOpEngine.close();
+    }
+
+    /** A no-op engine trims the translog it does not open through the provider on its config, and reports the trimmed stats. */
+    public void testTrimUnreferencedTranslogThroughProvider() throws Exception {
+        final ReplicationTracker tracker = (ReplicationTracker) engine.config().getGlobalCheckpointSupplier();
+        ShardRouting routing = shardRoutingBuilder(shardId, "node", true, ShardRoutingState.STARTED).withAllocationId(allocationId).build();
+        IndexShardRoutingTable table = new IndexShardRoutingTable.Builder(shardId).addShard(routing).build();
+        tracker.updateFromMaster(1L, Collections.singleton(allocationId.getId()), table);
+        tracker.activatePrimaryMode(SequenceNumbers.NO_OPS_PERFORMED);
+        for (int i = 0; i < 5; i++) {
+            engine.index(indexForDoc(createParsedDoc(Integer.toString(i), null)));
+            tracker.updateLocalCheckpoint(allocationId.getId(), i);
+            engine.rollTranslogGeneration();
+        }
+        final String translogUUID = engine.getTranslog().getTranslogUUID();
+        // keep the translog from trimming on flush, so the no-op engine has something to trim
+        final Translog.Snapshot snapshot = getTranslog(engine).newSnapshot();
+        engine.flush(true, true);
+        engine.close();
+
+        final RecordingTranslogProvider provider = new RecordingTranslogProvider();
+        final EngineConfig config = EngineConfig.builder(noOpConfig(INDEX_SETTINGS, store, primaryTranslogDir, tracker))
+            .translogProvider(provider)
+            .build();
+        try (NoOpEngine noOpEngine = new NoOpEngine(config)) {
+            assertThat(noOpEngine.getTranslogStats().estimatedNumberOfOperations(), equalTo(5));
+            noOpEngine.trimUnreferencedTranslogFiles();
+            assertThat(
+                provider.calls(),
+                equalTo(
+                    List.of(
+                        new RecordingTranslogProvider.Call("readTranslogStats", translogUUID),
+                        new RecordingTranslogProvider.Call("trimUnreferencedTranslog", translogUUID)
+                    )
+                )
+            );
+            assertThat(noOpEngine.getTranslogStats().estimatedNumberOfOperations(), equalTo(0));
+        } finally {
+            snapshot.close();
+        }
     }
 }

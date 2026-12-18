@@ -451,12 +451,13 @@ public final class StoreRecovery {
                     index.setFileDetailsComplete();
                 } else {
                     store.createEmpty();
-                    final String translogUUID = Translog.createEmptyTranslog(
-                        indexShard.shardPath().resolveTranslog(),
-                        SequenceNumbers.NO_OPS_PERFORMED,
-                        shardId,
-                        indexShard.getPendingPrimaryTerm()
-                    );
+                    final String translogUUID = indexShard.getTranslogProvider()
+                        .createEmptyTranslog(
+                            indexShard.translogContext(),
+                            SequenceNumbers.NO_OPS_PERFORMED,
+                            indexShard.getPendingPrimaryTerm(),
+                            null
+                        );
                     store.associateIndexWithNewTranslog(translogUUID);
                     writeEmptyRetentionLeasesFile(indexShard);
                     indexShard.recoveryState().getIndex().setFileDetailsComplete();
@@ -612,12 +613,8 @@ public final class StoreRecovery {
         store.bootstrapNewHistory();
         final SegmentInfos segmentInfos = store.readLastCommittedSegmentsInfo();
         final long localCheckpoint = Long.parseLong(segmentInfos.userData.get(SequenceNumbers.LOCAL_CHECKPOINT_KEY));
-        final String translogUUID = Translog.createEmptyTranslog(
-            translogLocation,
-            localCheckpoint,
-            indexShard.shardId(),
-            indexShard.getPendingPrimaryTerm()
-        );
+        final String translogUUID = indexShard.getTranslogProvider()
+            .createEmptyTranslog(indexShard.translogContext(), localCheckpoint, indexShard.getPendingPrimaryTerm(), null);
         store.associateIndexWithNewTranslog(translogUUID);
     }
 }
