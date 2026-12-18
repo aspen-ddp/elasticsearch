@@ -168,6 +168,9 @@ public class TransportTermVectorsAction extends TransportSingleShardAction<TermV
     /**
      * Whether a realtime request must first make the document searchable through the primary, instead of reading it locally.
      * That is so on a copy that cannot be promoted to primary, as it has no translog to read the document from, and in stateless mode.
+     * <p>
+     * The request is sent as an {@link EnsureDocsSearchableAction}, whose handler Elasticsearch registers only in stateless mode.
+     * Outside it, a plugin that gives an index unpromotable copies must register a handler for that action.
      */
     static boolean mustEnsureDocsSearchable(ShardRouting routing, boolean stateless) {
         return stateless || routing.isPromotableToPrimary() == false;
