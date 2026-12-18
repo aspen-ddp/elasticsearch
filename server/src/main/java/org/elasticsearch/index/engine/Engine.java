@@ -1420,11 +1420,19 @@ public abstract class Engine implements Closeable {
      * memory usage that could be freed, e.g., by refreshing. Note that this may throw {@link AlreadyClosedException}. */
     public abstract long getIndexBufferRAMBytesUsed();
 
-    final Segment[] getSegmentInfo(SegmentInfos lastCommittedSegmentInfos) {
+    /**
+     * Describes the segments of the searcher this engine currently exposes, merged with the segments of the given last commit.
+     * Available to engines defined outside this package, which report their own commit.
+     */
+    protected final Segment[] getSegmentInfo(SegmentInfos lastCommittedSegmentInfos) {
         return getSegmentInfo(lastCommittedSegmentInfos, false, false);
     }
 
-    final Segment[] getSegmentInfo(
+    /**
+     * As {@link #getSegmentInfo(SegmentInfos)}, optionally including the vector formats and the auto-calibration of each segment.
+     * Available to engines defined outside this package, which report their own commit.
+     */
+    protected final Segment[] getSegmentInfo(
         SegmentInfos lastCommittedSegmentInfos,
         boolean includeVectorFormatsInfo,
         boolean includeAutoCalibration
