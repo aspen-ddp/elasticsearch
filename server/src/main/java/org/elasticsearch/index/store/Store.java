@@ -409,6 +409,16 @@ public class Store extends AbstractIndexShardComponent implements Closeable, Ref
     }
 
     /**
+     * Returns the store's estimated size in bytes, as {@link #stats} reports it before any local size adjustment, without
+     * estimating its data set size: a directory may learn that only by reading its files' lengths from remote storage,
+     * which callers that need the size alone, such as shard placement on the cluster applier thread, should not wait for.
+     */
+    public long estimateSizeInBytes() throws IOException {
+        ensureOpen();
+        return directory.estimateSizeInBytes();
+    }
+
+    /**
      * @param reservedBytes a prediction of how much larger the store is expected to grow, or {@link StoreStats#UNKNOWN_RESERVED_BYTES}.
      * @param localSizeFunction to calculate the local size of the shard based on the shard size.
      */

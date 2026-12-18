@@ -29,6 +29,7 @@ import org.apache.lucene.index.NoMergePolicy;
 import org.apache.lucene.index.SegmentInfos;
 import org.apache.lucene.index.SnapshotDeletionPolicy;
 import org.apache.lucene.index.Term;
+import org.apache.lucene.store.AlreadyClosedException;
 import org.apache.lucene.store.ByteBuffersDirectory;
 import org.apache.lucene.store.ChecksumIndexInput;
 import org.apache.lucene.store.Directory;
@@ -994,6 +995,26 @@ public class StoreTests extends ESTestCase {
             }
         }
         return numNonExtra;
+    }
+
+    public void testEstimateSizeInBytesDoesNotEstimateTheDataSetSize() throws IOException {
+        // A directory whose data set size is costly to learn (for instance, held remotely): only its size is wanted
+        final var directory = new ByteSizeDirectory(StoreTests.newDirectory(random())) {
+            @Override
+            public long estimateSizeInBytes() {
+                return 42L;
+            }
+
+            @Override
+            public long estimateDataSetSizeInBytes() {
+                throw new AssertionError("the data set size is not needed");
+            }
+        };
+        final ShardId shardId = new ShardId("index", "_na_", 1);
+        final Store store = new Store(shardId, INDEX_SETTINGS, directory, new DummyShardLock(shardId));
+        assertEquals(42L, store.estimateSizeInBytes());
+        IOUtils.close(store);
+        expectThrows(AlreadyClosedException.class, store::estimateSizeInBytes);
     }
 
     public void testMetadataSnapshotStreaming() throws Exception {
