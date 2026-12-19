@@ -312,7 +312,8 @@ public class PeerRecoveryTargetService implements IndexEventListener {
             return;
         }
 
-        if (indexShard.routingEntry().isSearchable() == false && recoveryState.getPrimary()) {
+        if ((indexShard.routingEntry().isSearchable() == false || indexShard.store().sharesStoreAcrossCopies())
+            && recoveryState.getPrimary()) {
             assert preExistingRequest == null;
             assert indexShard.indexSettings().getIndexMetadata().isSearchableSnapshot() == false;
             try (recoveryRef) {

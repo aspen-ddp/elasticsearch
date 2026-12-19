@@ -58,6 +58,18 @@ public interface IndexStorePlugin {
         default Directory newDirectory(IndexSettings indexSettings, ShardPath shardPath, ShardRouting shardRouting) throws IOException {
             return newDirectory(indexSettings, shardPath);
         }
+
+        /**
+         * Whether every copy of a shard opens one and the same store, so that a copy relocating to another node finds the data of its
+         * source already in the store and has nothing to copy. A plugin that declares this for a store type commits to handling
+         * {@link org.elasticsearch.indices.recovery.StatelessPrimaryRelocationAction}: the relocation of a primary on such a store is
+         * sent to that action instead of being peer-recovered, even though the primary is searchable. The default is {@code false}.
+         *
+         * @return {@code true} if all copies of a shard share one store
+         */
+        default boolean sharesStoreAcrossCopies() {
+            return false;
+        }
     }
 
     /**

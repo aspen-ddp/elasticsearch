@@ -594,7 +594,8 @@ public class IndexService extends AbstractIndexComponent implements IndicesClust
                 lock,
                 new StoreCloseListener(shardId, () -> eventListener.onStoreClosed(shardId)),
                 this.indexSettings.getIndexSortConfig().hasIndexSort(),
-                metricHolder
+                metricHolder,
+                directoryFactory.sharesStoreAcrossCopies()
             );
             eventListener.onStoreCreated(shardId);
             indexShard = new IndexShard(

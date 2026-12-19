@@ -180,6 +180,17 @@ public class Store extends AbstractIndexShardComponent implements Closeable, Ref
 
     private final AbstractRefCounted refCounter = AbstractRefCounted.of(this::closeInternal); // close us once we are done
     private boolean hasIndexSort;
+    private final boolean sharesStoreAcrossCopies;
+
+    /**
+     * Whether every copy of this shard opens one and the same store, as declared by the
+     * {@link org.elasticsearch.plugins.IndexStorePlugin.DirectoryFactory} that created its directory. A primary relocating on such a store
+     * has nothing to copy to its target, so its relocation is sent to
+     * {@link org.elasticsearch.indices.recovery.StatelessPrimaryRelocationAction} even when the primary is searchable.
+     */
+    public boolean sharesStoreAcrossCopies() {
+        return sharesStoreAcrossCopies;
+    }
 
     public Store(ShardId shardId, IndexSettings indexSettings, Directory directory, ShardLock shardLock) {
         this(shardId, indexSettings, directory, shardLock, OnClose.EMPTY, false);
@@ -213,7 +224,24 @@ public class Store extends AbstractIndexShardComponent implements Closeable, Ref
         boolean hasIndexSort,
         PluggableDirectoryMetricsHolder<StoreMetrics> metricHolder
     ) {
+        this(shardId, indexSettings, directory, shardLock, onClose, hasIndexSort, metricHolder, false);
+    }
+
+    /**
+     * @param sharesStoreAcrossCopies whether every copy of the shard opens this same store; see {@link #sharesStoreAcrossCopies()}
+     */
+    public Store(
+        ShardId shardId,
+        IndexSettings indexSettings,
+        Directory directory,
+        ShardLock shardLock,
+        OnClose onClose,
+        boolean hasIndexSort,
+        PluggableDirectoryMetricsHolder<StoreMetrics> metricHolder,
+        boolean sharesStoreAcrossCopies
+    ) {
         super(shardId, indexSettings);
+        this.sharesStoreAcrossCopies = sharesStoreAcrossCopies;
         ByteSizeDirectory byteSizeDirectory = byteSizeDirectory(directory, indexSettings, logger);
         if (STORE_METRICS_ENABLED_SETTING.get(indexSettings.getNodeSettings())) {
             byteSizeDirectory = new StoreMetricsDirectory(byteSizeDirectory, metricHolder);
