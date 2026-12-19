@@ -25,6 +25,8 @@ import org.elasticsearch.action.search.TransportOpenPointInTimeAction;
 import org.elasticsearch.action.support.ActionFilters;
 import org.elasticsearch.action.support.TransportAction;
 import org.elasticsearch.action.support.broadcast.BroadcastResponse;
+import org.elasticsearch.action.termvectors.EnsureDocsSearchableAction;
+import org.elasticsearch.action.termvectors.TermVectorsRequest;
 import org.elasticsearch.cluster.ClusterChangedEvent;
 import org.elasticsearch.cluster.ClusterState;
 import org.elasticsearch.cluster.ClusterStateListener;
@@ -44,6 +46,7 @@ import org.elasticsearch.common.util.CollectionUtils;
 import org.elasticsearch.common.util.concurrent.EsExecutors;
 import org.elasticsearch.core.Nullable;
 import org.elasticsearch.core.TimeValue;
+import org.elasticsearch.core.Tuple;
 import org.elasticsearch.index.IndexService;
 import org.elasticsearch.index.IndexSettings;
 import org.elasticsearch.index.engine.EngineConfig;
@@ -78,6 +81,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -172,9 +178,49 @@ public class ShardRoutingRoleIT extends ESIntegTestCase {
             }
         }
 
+        /** The {@link EnsureDocsSearchableAction} requests each node handled, as (node, request) */
+        static final Queue<Tuple<String, EnsureDocsSearchableAction.EnsureDocsSearchableRequest>> ensureDocsSearchableRequests =
+            new ConcurrentLinkedQueue<>();
+
+        // Elasticsearch registers a handler for this action only in stateless mode: this one records each request
+        public static class TransportTestEnsureDocsSearchableAction extends TransportAction<
+            EnsureDocsSearchableAction.EnsureDocsSearchableRequest,
+            ActionResponse.Empty> {
+
+            private final ClusterService clusterService;
+
+            @Inject
+            public TransportTestEnsureDocsSearchableAction(
+                ActionFilters actionFilters,
+                ClusterService clusterService,
+                TransportService transportService
+            ) {
+                super(
+                    EnsureDocsSearchableAction.TYPE.name(),
+                    actionFilters,
+                    transportService.getTaskManager(),
+                    EsExecutors.DIRECT_EXECUTOR_SERVICE
+                );
+                this.clusterService = clusterService;
+            }
+
+            @Override
+            protected void doExecute(
+                Task task,
+                EnsureDocsSearchableAction.EnsureDocsSearchableRequest request,
+                ActionListener<ActionResponse.Empty> listener
+            ) {
+                ensureDocsSearchableRequests.add(new Tuple<>(clusterService.localNode().getName(), request));
+                listener.onResponse(ActionResponse.Empty.INSTANCE);
+            }
+        }
+
         @Override
         public Collection<ActionHandler> getActions() {
-            return List.of(new ActionHandler(StatelessUnpromotableRelocationAction.TYPE, TransportTestUnpromotableRelocationAction.class));
+            return List.of(
+                new ActionHandler(StatelessUnpromotableRelocationAction.TYPE, TransportTestUnpromotableRelocationAction.class),
+                new ActionHandler(EnsureDocsSearchableAction.TYPE, TransportTestEnsureDocsSearchableAction.class)
+            );
         }
 
         @Override
@@ -823,6 +869,59 @@ public class ShardRoutingRoleIT extends ESIntegTestCase {
         } finally {
             masterClusterService.removeListener(routingTableWatcher);
         }
+    }
+
+    public void testRealtimeTermVectorsOnUnpromotableShardEnsureDocsSearchable() throws Exception {
+        var routingTableWatcher = new RoutingTableWatcher();
+        routingTableWatcher.numIndexingCopies = 1;
+        routingTableWatcher.numReplicas = Math.max(1, routingTableWatcher.numReplicas);
+        getMasterNodePlugin().numIndexingCopies = routingTableWatcher.numIndexingCopies;
+        internalCluster().ensureAtLeastNumDataNodes(routingTableWatcher.numReplicas + 1);
+
+        final var masterClusterService = internalCluster().getCurrentMasterNodeInstance(ClusterService.class);
+        try {
+            masterClusterService.addListener(routingTableWatcher);
+            createIndex(INDEX_NAME, routingTableWatcher.getIndexSettings());
+            ensureGreen(INDEX_NAME);
+            assertEngineTypes();
+
+            final var state = clusterAdmin().prepareState(TEST_REQUEST_TIMEOUT).get().getState();
+            final var indexRouting = IndexRouting.fromIndexMetadata(state.metadata().getProject().index(INDEX_NAME));
+            // the only searchable copies are the SEARCH_ONLY replicas, so every term vectors request reads on an unpromotable copy
+            final var searchNodes = new HashSet<String>();
+            for (var shardRouting : state.routingTable().allShards(INDEX_NAME)) {
+                if (shardRouting.role() == ShardRouting.Role.SEARCH_ONLY) {
+                    searchNodes.add(state.nodes().get(shardRouting.currentNodeId()).getName());
+                }
+            }
+            final String id = randomIdentifier();
+            final int shard = indexRouting.getShard(id, null);
+            TestPlugin.ensureDocsSearchableRequests.clear();
+
+            // a realtime request first ensures the document is searchable, on the node of the copy it reads, for that copy's shard
+            client().prepareTermVectors(INDEX_NAME, id).setRealtime(true).get();
+            assertEnsureDocsSearchableRequest(searchNodes, shard, id);
+
+            client().prepareMultiTermVectors().add(new TermVectorsRequest(INDEX_NAME, id).realtime(true)).get();
+            assertEnsureDocsSearchableRequest(searchNodes, shard, id);
+
+            // a request that is not realtime reads the copy as it is
+            client().prepareTermVectors(INDEX_NAME, id).setRealtime(false).get();
+            client().prepareMultiTermVectors().add(new TermVectorsRequest(INDEX_NAME, id).realtime(false)).get();
+            assertThat(TestPlugin.ensureDocsSearchableRequests, empty());
+        } finally {
+            masterClusterService.removeListener(routingTableWatcher);
+        }
+    }
+
+    private static void assertEnsureDocsSearchableRequest(Set<String> searchNodes, int shard, String id) {
+        final var recorded = TestPlugin.ensureDocsSearchableRequests.poll();
+        assertNotNull("no EnsureDocsSearchableAction request was sent", recorded);
+        assertThat(recorded.v1(), in(searchNodes));
+        assertThat(recorded.v2().index(), equalTo(INDEX_NAME));
+        assertThat(recorded.v2().shardId(), equalTo(shard));
+        assertThat(Arrays.asList(recorded.v2().docIds()), equalTo(List.of(id)));
+        assertThat(TestPlugin.ensureDocsSearchableRequests, empty());
     }
 
 }
