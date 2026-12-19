@@ -451,7 +451,10 @@ public class RoutingTable implements Iterable<IndexRoutingTable>, Diffable<Routi
         /**
          * Update the number of replicas for the specified indices.
          *
-         * @param leaving whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
+         * @param numberOfReplicas the number of replicas
+         * @param indices          the indices to update the number of replicas for
+         * @param leaving          whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
+         * @return the builder
          * @deprecated new replicas get their role without the index metadata, so a {@link ShardRoutingRoleStrategy} cannot tell indices
          * apart; use {@link #updateNumberOfReplicas(int, String[], Predicate, Function)}
          */
@@ -465,9 +468,13 @@ public class RoutingTable implements Iterable<IndexRoutingTable>, Diffable<Routi
          * {@link ShardRoutingRoleStrategy#newReplicaRole(IndexMetadata)} chooses for their index. This exists so that a strategy can give
          * one index's replicas a different role from another's; it may change.
          *
-         * @param leaving       whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
-         * @param indexMetadata looks up the metadata of an index by name; where it returns {@code null} new replicas get the role
-         *                      {@link ShardRoutingRoleStrategy#newReplicaRole()} chooses
+         * @param numberOfReplicas the number of replicas
+         * @param indices          the indices to update the number of replicas for
+         * @param leaving          whether a node is leaving the cluster, see {@link IndexRoutingTable.Builder#removeReplica(Predicate)}
+         * @param indexMetadata    looks up the metadata of an index by name, as it was before this update (its number of replicas is
+         *                         still the old one); where it returns {@code null} new replicas get the role
+         *                         {@link ShardRoutingRoleStrategy#newReplicaRole()} chooses
+         * @return the builder
          */
         public Builder updateNumberOfReplicas(
             final int numberOfReplicas,

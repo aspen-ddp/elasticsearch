@@ -38,6 +38,10 @@ public interface ShardRoutingRoleStrategy {
      * data instead of holding a copy). Shard creation that knows the index calls this form; a strategy that overrides it must still
      * answer {@link #newEmptyRole(int)} the same way for every index it does not single out, since callers without the index use that.
      * The default delegates to {@link #newEmptyRole(int)}. This method is not a stable API and may change.
+     *
+     * @param copyIndex     the index of the copy, as for {@link #newEmptyRole(int)}
+     * @param indexMetadata the metadata of the index the shard belongs to
+     * @return the role of the copy
      */
     default ShardRouting.Role newEmptyRole(int copyIndex, IndexMetadata indexMetadata) {
         return newEmptyRole(copyIndex);
@@ -49,6 +53,10 @@ public interface ShardRoutingRoleStrategy {
      * knows the index calls this form; a strategy that overrides it must still answer {@link #newReplicaRole()} the same way for every
      * index it does not single out, since callers without the index use that. The default delegates to {@link #newReplicaRole()}. This
      * method is not a stable API and may change.
+     *
+     * @param indexMetadata the metadata of the index the replica is added to, as it was before the change that adds the replica: on a
+     *                      replica count increase its {@link IndexMetadata#getNumberOfReplicas()} is still the old count
+     * @return the role of the new replica
      */
     default ShardRouting.Role newReplicaRole(IndexMetadata indexMetadata) {
         return newReplicaRole();
@@ -60,6 +68,10 @@ public interface ShardRoutingRoleStrategy {
      * Shard creation that knows the index calls this form; a strategy that overrides it must still answer {@link #newRestoredRole(int)}
      * the same way for every index it does not single out, since callers without the index use that. The default delegates to
      * {@link #newRestoredRole(int)}. This method is not a stable API and may change.
+     *
+     * @param copyIndex     the index of the copy, as for {@link #newRestoredRole(int)}
+     * @param indexMetadata the metadata of the index being restored
+     * @return the role of the copy
      */
     default ShardRouting.Role newRestoredRole(int copyIndex, IndexMetadata indexMetadata) {
         return newRestoredRole(copyIndex);
