@@ -17,6 +17,7 @@ import org.elasticsearch.action.admin.indices.recovery.RecoveryResponse;
 import org.elasticsearch.action.admin.indices.recovery.ShardRecoveryInfo;
 import org.elasticsearch.action.support.ActionFilters;
 import org.elasticsearch.action.support.TransportAction;
+import org.elasticsearch.cluster.routing.RecoverySource;
 import org.elasticsearch.cluster.routing.allocation.command.MoveAllocationCommand;
 import org.elasticsearch.common.util.CollectionUtils;
 import org.elasticsearch.common.util.concurrent.EsExecutors;
@@ -35,11 +36,14 @@ import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.not;
 
 /**
  * A primary on a store that every copy of its shard shares relocates through {@link StatelessPrimaryRelocationAction} instead of a peer
@@ -53,6 +57,7 @@ public class SharedStorePrimaryRelocationIT extends ESIntegTestCase {
     public static class TestPlugin extends Plugin implements IndexStorePlugin, ActionPlugin {
 
         static final AtomicInteger RELOCATION_ACTION_CALLS = new AtomicInteger();
+        static final List<RecoveryState> RELOCATION_RECOVERY_STATES = new CopyOnWriteArrayList<>();
 
         @Override
         public Map<String, DirectoryFactory> getDirectoryFactories() {
@@ -80,14 +85,21 @@ public class SharedStorePrimaryRelocationIT extends ESIntegTestCase {
             StatelessPrimaryRelocationAction.Request,
             ActionResponse.Empty> {
 
+            private final PeerRecoveryTargetService peerRecoveryTargetService;
+
             @Inject
-            public TransportTestPrimaryRelocationAction(ActionFilters actionFilters, TransportService transportService) {
+            public TransportTestPrimaryRelocationAction(
+                ActionFilters actionFilters,
+                TransportService transportService,
+                PeerRecoveryTargetService peerRecoveryTargetService
+            ) {
                 super(
                     StatelessPrimaryRelocationAction.TYPE.name(),
                     actionFilters,
                     transportService.getTaskManager(),
                     EsExecutors.DIRECT_EXECUTOR_SERVICE
                 );
+                this.peerRecoveryTargetService = peerRecoveryTargetService;
             }
 
             @Override
@@ -97,6 +109,9 @@ public class SharedStorePrimaryRelocationIT extends ESIntegTestCase {
                 ActionListener<ActionResponse.Empty> listener
             ) {
                 RELOCATION_ACTION_CALLS.incrementAndGet();
+                try (var recoveryRef = peerRecoveryTargetService.getRecoveryRef(request.recoveryId(), request.shardId())) {
+                    RELOCATION_RECOVERY_STATES.add(recoveryRef.target().state());
+                }
                 listener.onFailure(new IllegalStateException("test handler does not relocate"));
             }
         }
@@ -109,6 +124,7 @@ public class SharedStorePrimaryRelocationIT extends ESIntegTestCase {
 
     public void testSharedStorePrimaryRelocationReachesAction() throws Exception {
         TestPlugin.RELOCATION_ACTION_CALLS.set(0);
+        TestPlugin.RELOCATION_RECOVERY_STATES.clear();
         final String source = internalCluster().startNode();
         createIndex("test", indexSettings(1, 0).put(IndexModule.INDEX_STORE_TYPE_SETTING.getKey(), SHARED_STORE_TYPE).build());
         ensureGreen("test");
@@ -122,8 +138,17 @@ public class SharedStorePrimaryRelocationIT extends ESIntegTestCase {
         ensureGreen("test");
         final String primaryNodeId = clusterService().state().routingTable().index("test").shard(0).primaryShard().currentNodeId();
         assertThat(clusterService().state().nodes().get(primaryNodeId).getName(), equalTo(source));
+        // the relocation reached the action as a peer recovery that had copied nothing
+        assertThat(TestPlugin.RELOCATION_RECOVERY_STATES, not(empty()));
+        for (RecoveryState state : TestPlugin.RELOCATION_RECOVERY_STATES) {
+            assertThat(state.getRecoverySource().getType(), equalTo(RecoverySource.Type.PEER));
+            assertThat(state.getIndex().recoveredFileCount(), equalTo(0));
+        }
+        // and no peer recovery of the index reported since copied a file
         for (ShardRecoveryInfo info : indicesAdmin().prepareRecoveries("test").get().shardRecoveryInfos().get("test")) {
-            assertThat(info.recoveryState().getIndex().recoveredFileCount(), equalTo(0));
+            if (info.recoveryState().getRecoverySource().getType() == RecoverySource.Type.PEER) {
+                assertThat(info.recoveryState().getIndex().recoveredFileCount(), equalTo(0));
+            }
         }
     }
 
