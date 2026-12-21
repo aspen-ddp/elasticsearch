@@ -31,6 +31,7 @@ import org.elasticsearch.common.util.CachedSupplier;
 import org.elasticsearch.common.util.FeatureFlag;
 import org.elasticsearch.core.Booleans;
 import org.elasticsearch.core.TimeValue;
+import org.elasticsearch.gateway.GatewayAllocator;
 import org.elasticsearch.index.codec.CodecService;
 import org.elasticsearch.index.codec.bloomfilter.SyntheticIdBloomFilterSettings;
 import org.elasticsearch.index.mapper.IgnoredSourceFieldMapper;
@@ -338,7 +339,10 @@ public final class IndexSettings {
     public static TimeValue STATELESS_DEFAULT_REFRESH_INTERVAL = TimeValue.timeValueSeconds(5); // TODO: this value is still not final
     public static TimeValue STATELESS_MIN_NON_FAST_REFRESH_INTERVAL = TimeValue.timeValueSeconds(5);
     public static final Setting<TimeValue> INDEX_REFRESH_INTERVAL_SETTING = Setting.timeSetting("index.refresh_interval", (settings) -> {
-        if (EXISTING_SHARDS_ALLOCATOR_SETTING.get(settings).equals("stateless") && INDEX_FAST_REFRESH_SETTING.get(settings) == false) {
+        // Any allocator but the gateway allocator starts copies on a store shared between them (stateless, or a plugin's shared
+        // store), where each refresh writes segments to that store: such indices refresh less often by default.
+        if (EXISTING_SHARDS_ALLOCATOR_SETTING.get(settings).equals(GatewayAllocator.ALLOCATOR_NAME) == false
+            && INDEX_FAST_REFRESH_SETTING.get(settings) == false) {
             return STATELESS_DEFAULT_REFRESH_INTERVAL;
         }
         return DEFAULT_REFRESH_INTERVAL;
